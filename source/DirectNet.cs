@@ -50,6 +50,12 @@ static class DirectNet {
         return error==0 && row.Oper==1 && (row.Flags&1)!=0 && (row.Flags&2)==0 && row.Tunnel==0 &&
             (row.Type==6 || row.Type==71 || row.Type==243 || row.Type==244);
     }
+    internal static bool HardwareOrTest(int index,IPAddress address){
+#if DIRECT_TEST
+        if(IPAddress.IsLoopback(address) && Best(address)==index)return true;
+#endif
+        return Hardware(index);
+    }
     static int Index(NetworkInterface nic,AddressFamily family){
         try{
             var props=nic.GetIPProperties();

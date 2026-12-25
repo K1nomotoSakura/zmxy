@@ -50,14 +50,33 @@ class Sync {
  // inside a sample, while ensuring obsolete release history cannot replay seconds later.
  static var pressed=0;static var released=0;
  static var lastSample=0;static var lastSampleAt=0;static var remoteLeaseAt=-10000;
+ // K is edge-triggered. A press, release and second press must survive a
+ // Single polling burst, but a stalled player must not replay seconds of taps.
+ static inline var JUMP:Int=1<<5;
+ static var jumpEdges:Array<Int>=[];
+ static var jumpSamples:Array<{seq:Int,bit:Int}>=[];
+ static var arc:Array<{y:Float,vy:Float,count:Int}>=[];
+ static var arcSeq=-1;
+ static var arcCursor=-1;
+ static var arcMisses=0;
+ static function cancelArc(){
+  arc=[];arcSeq=-1;arcCursor=-1;arcMisses=0;
+ }
+ static function resetJump(){
+  jumpEdges=[];jumpSamples=[];cancelArc();
+ }
  static function sendKey(next:Int){
   if(stopped || local==next)return;
+  if(scene!=null && ((next^local)&JUMP)!=0){
+   if(jumpEdges.length>=6)jumpEdges=[];
+   jumpEdges.push(next&JUMP);
+  }
   pressed|=next&~local;released|=local&~next;local=next;
   changedAt=Lib.getTimer();
  }
  static function sampleInput(){
   if(host || stopped)return;
-  if(scene==null){pressed=released=0;return;}
+  if(scene==null || waitingAt!=0){pressed=released=0;return;}
   var sample=local;
   for(i in 0...13){
    var bit=1<<i;
@@ -72,11 +91,17 @@ class Sync {
    }
   }
   pressed=0;released=0;
+  if(jumpEdges.length>0)sample=(sample&~JUMP)|jumpEdges.shift();
+  var jumpChanged=((sample^lastSample)&JUMP)!=0;
   var changed=sample!=lastSample;
   if(changed || sample!=0 && Lib.getTimer()-lastSampleAt>=250){
    lastSample=sample;lastSampleAt=Lib.getTimer();
    var seq=++inputSeq;
-   pending.push({s:seq,m:sample});
+   if(preview && jumpChanged){
+    if(jumpSamples.length>=6)jumpSamples=[];
+    jumpSamples.push({seq:seq,bit:sample&JUMP});
+   }
+   pending.push({s:seq,m:sample,e:epoch});
    if(scene!=null && changed){
     if(sent.length>=256)sent.shift();
     sent.push({seq:seq,time:Lib.getTimer()});
@@ -88,14 +113,20 @@ class Sync {
    if(partner!=0 && Lib.getTimer()-remoteLeaseAt>1000){applyKeys(0,second,partner);partner=0;log("remote input lease expired");}
    return;
   }
-  var finalMask=remoteSamples[remoteSamples.length-1].m;
-  var seen=partner, rises=0,falls=0;
-  for(row in remoteSamples){rises|=row.m & ~seen;falls|=seen&~row.m;seen=row.m;appliedSeq=row.n;}
-  remoteSamples=[];
-  // If a burst contains a complete tap between host ticks, keep its
-  // press for this tick and release on the next tick.
-  var next=(finalMask|(rises&~partner))&~(falls&partner);
-  if(next!=finalMask)remoteSamples.push({n:appliedSeq,m:finalMask});
+  var seen=partner, rises=0,falls=0,consumed=0;
+  // Acknowledge only samples actually consumed. Preserve up to three
+  // press/release pairs for jumping. Other keys keep bounded coalescing.
+  var jumpEdge=false;
+  for(row in remoteSamples){
+   if(((row.m^seen)&JUMP)!=0){
+    if(jumpEdge && remoteSamples.length-consumed<=6)break;
+    jumpEdge=true;
+   }
+   rises|=row.m & ~seen;falls|=seen&~row.m;seen=row.m;appliedSeq=row.n;consumed++;
+  }
+  remoteSamples.splice(0,consumed);
+  var next=(seen|(rises&~partner))&~(falls&partner);
+  if(next!=seen)remoteSamples.unshift({n:appliedSeq,m:seen});
   applyKeys(next,second,partner);partner=next;
  }
  static var last=0;
@@ -123,23 +154,6 @@ class Sync {
  static function clearHeroGuards(){
   for(props in guarded)props.removeEventListener("SetHHp",guardLocalLethal);
   guarded=[];
- }
- static function groundLoot():Array<String>{
-  var result:Array<String>=[];
-  if(gc!=null && gc.otherList!=null)for(obj in (cast gc.otherList:Array<Dynamic>))
-   if(obj!=null && type(obj)=="my.FallEquipObj")result.push(obj.getEName());
-  result.sort(Reflect.compare);return result;
- }
- static function checkLoot(expected:Array<String>){
-  if(expected==null)return;
-  var actual=groundLoot();
-  if(actual.join("|")!=expected.join("|")){
-   if(lootDiffAt<0)lootDiffAt=Lib.getTimer();
-   if(Lib.getTimer()-lootDiffAt>1200){
-    if(Lib.getTimer()>lootWarningUntil)log("LOOT DIFF host="+expected.join(",")+" guest="+actual.join(","));
-    lootWarningUntil=Lib.getTimer()+3000;status();
-   }
-  }else{lootDiffAt=-1;lootWarningUntil=0;}
  }
  static function actorTarget(d:Dynamic):Int{
   if(d==null)return 0;
@@ -181,12 +195,12 @@ class Sync {
   stage.addEventListener("deactivate",function(_){
    if(host){hostRaw=0;local=0;if(scene!=null)pendingHost.push(0);if(scene!=null)applyKeys(0,actor,hostApplied);hostApplied=0;}
    else {
-    pressed=released=0;hostRaw=0;local=0;
+    resetJump();pressed=released=0;hostRaw=0;local=0;
     // A minimized/deactivated Ruffle window may stop dispatching frame events
     // altogether. Send release immediately, rather than waiting for sampling.
     lastSample=0;
     if(scene!=null && !stopped){
-     var seq=++inputSeq;pending.push({s:seq,m:0});sent.push({seq:seq,time:Lib.getTimer()});
+     var seq=++inputSeq;pending.push({s:seq,m:0,e:epoch});sent.push({seq:seq,time:Lib.getTimer()});
      applyKeys(0,second,shown);shown=0;
      if(!busy)poll();
     }
@@ -203,7 +217,7 @@ class Sync {
   if(!host && e.keyCode==119){
    e.stopImmediatePropagation();
    if(e.type=="keyUp" && !stopped){
-    preview=!preview;inputs=[];changedAt=-1000;status();
+    resetJump();preview=!preview;inputs=[];changedAt=-1000;status();
    }
    return;
   }
@@ -225,7 +239,7 @@ class Sync {
   // the guest player's panel on both peers.
   if((criticalMask&(1<<i))!=0){
    e.stopImmediatePropagation();
-   if(e.type=="keyDown" && (hostRaw&(1<<i))==0){hostRaw|=1<<i;pending.push({ui:i});}
+   if(e.type=="keyDown" && (hostRaw&(1<<i))==0){hostRaw|=1<<i;if(scene!=null && waitingAt==0)pending.push({ui:i,e:epoch});}
    else if(e.type=="keyUp")hostRaw&=~(1<<i);
    return;
   }
@@ -299,7 +313,7 @@ class Sync {
       (e.target.name=="nextStageButton" || e.target.name=="backTochooseButton") ||
       path[path.length-2][2]=="export.lose.GameFail" &&
       (e.target.name=="rePlayButton" || e.target.name=="backTochooseButton"))){
-   msg.result=e.target.name;msg.resultKind=path[path.length-2][2];
+   msg.result=e.target.name;msg.resultKind=path[path.length-2][2];msg.resultEpoch=epoch;
    msg.area=gc.curStageAndCurLevel.curStage;
    msg.part=gc.curStageAndCurLevel.curLevel;
   }
@@ -370,6 +384,7 @@ class Sync {
  static var decisions:Array<Dynamic>=[];
  static function playResult(){
   var msg=decisions[0];
+  if(msg.resultEpoch!=epoch)return;
   var kind:String=msg.resultKind;
   if(kind!="export.win.GameWin" && kind!="export.lose.GameFail")return;
   var win:Dynamic=find(stage,kind);
@@ -386,6 +401,13 @@ class Sync {
   if(button==null || !button.visible || button.stage!=stage || !button.hasEventListener("click"))return;
   var index=queue.indexOf(msg);
   if(index<0)return;
+  // Never discard a confirmed pickup when skipping old physics frames at
+  // the result boundary. Do not render or rerun the old level.
+  try{
+   for(i in 0...index)if(queue[i].n!=null && queue[i].epoch==epoch && !LootSync.finishFrame(queue[i])){
+    lootWarningUntil=Lib.getTimer()+3000;status();log("result pickup mismatch");fail();return;
+   }
+  }catch(e:Dynamic){log("result pickup mismatch "+e);fail();return;}
   queue.splice(0,index+1);
   decisions.shift();resetRetries();
   log("result "+msg.result+" discarded="+index+" remaining="+queue.length);
@@ -393,6 +415,33 @@ class Sync {
   try{button.dispatchEvent(new MouseEvent("click",true,false,msg.x,msg.y));}
   catch(e:Dynamic){replay=false;throw e;}
   replay=false;
+ }
+ // Both ends attach once per level, including a retry of the same map.
+ static var epoch=0;
+ static var remoteEpoch=0;
+ static var remoteArea=-1;
+ static var remotePart=-1;
+ static var waitingAt=0;
+ static function beginLevel(){
+  LootSync.start(gc,host,log);epoch++;waitingAt=Lib.getTimer();
+  var c=gc.curStageAndCurLevel;
+  if(!host)pending.push({loaded:epoch,area:c.curStage,part:c.curLevel});
+  log("LOAD "+epoch+" area="+c.curStage+" part="+c.curLevel);
+ }
+ static function waitLevel():Bool{
+  if(waitingAt==0)return false;
+  var c=gc.curStageAndCurLevel;
+  if(host && remoteEpoch==epoch && remoteArea==c.curStage && remotePart==c.curLevel ||
+     !host && queue.length>0 && queue[0].n!=null && queue[0].epoch==epoch && queue[0].area==c.curStage && queue[0].part==c.curLevel){
+   log("READY "+epoch);waitingAt=0;status();return false;
+  }
+  if(Lib.getTimer()-waitingAt>30000){
+   fail();label.width=350;label.text="Level mismatch / timeout - restart room";
+  }else{
+   label.width=280;label.text="Loading - waiting for partner...";
+   if(!busy && !stopped)poll();
+  }
+  return true;
  }
  static var level:DisplayObject;
  static function detach(e:Event=null){
@@ -402,11 +451,11 @@ class Sync {
    scene.removeEventListener("enterFrame",before);
    scene.removeEventListener("enterFrame",after);
   }
-  clearHeroGuards();deathMobs=[];scene=null;level=null;packet=null;
+  waitingAt=0;resetJump();MobSync.reset();LootSync.reset();clearHeroGuards();deathMobs=[];scene=null;level=null;packet=null;
   heroDiffAt=[-1,-1];heroWarningUntil=0;lootDiffAt=-1;lootWarningUntil=0;
   last=partner=local=shown=0;remote=[];inputs=[];sent=[];changedAt=-1000;
   pressed=released=0;hostRaw=0;hostApplied=0;remoteLeaseAt=-10000;mismatchAt=-1;pendingHost=[];remoteSamples=[];remoteMenus=[];monsterDiffAt=-1;monsterWarningUntil=0;
-  if(!host){lastSample=0;pending.push({s:++inputSeq,m:0});}
+  if(!host){lastSample=0;pending.push({s:++inputSeq,m:0,e:epoch});}
   else appliedSeq=seenSeq;
   log("scene detached");
  }
@@ -427,12 +476,12 @@ class Sync {
      level=gc.gameSence;
      level.addEventListener(Event.REMOVED,detach,false,99999);
      scene=next;scene.addEventListener("enterFrame",before,false,9000);scene.addEventListener("enterFrame",after,false,-9000);
-     log("scene attached");
+     beginLevel();log("scene attached");
     }
    }
    if(stopped)return;
    guardHeroes();
-   if(host && remoteMenus.length>0){
+   if(host && waitingAt==0 && remoteMenus.length>0){
     var which=remoteMenus.shift();
     if(scene!=null && gc.hero2!=null && gc.gameInfo!=null && !gc.hero2.isDead()){
      var ri:Dynamic=gc.gameInfo.getRoleInfoByPlayer(gc.hero2.getPlayer());
@@ -443,6 +492,9 @@ class Sync {
        button.dispatchEvent(new MouseEvent("click",true,false,1,1));
      }
     }
+   }
+   if(!host && scene!=null){
+    while(queue.length>0 && queue[0].n!=null && queue[0].epoch<epoch)queue.shift();
    }
    if(!host && decisions.length>0){
     // A result click is a reliable stage boundary, never let later frames or
@@ -484,7 +536,7 @@ class Sync {
   lastPoll=Lib.getTimer();
   var req=new URLRequest(endpoint);req.method=URLRequestMethod.POST;
   req.contentType="text/plain";
-  req.data=Json.stringify({proto:170,ready:ready,items:pending});
+  req.data=Json.stringify({proto:171,ready:ready,items:pending});
   pending=[];busy=true;
   var loader=new URLLoader();
   loader.addEventListener("complete",function(_){
@@ -494,15 +546,17 @@ class Sync {
     if(result==null){fail();return;}
     for(row in result){
      if(row.ready || row.items.length>0){
-      if(row.proto!=170){log("version mismatch");fail();label.text="Version mismatch - update both";return;}
+      if(row.proto!=171){log("version mismatch");fail();label.text="Version mismatch - update both";return;}
       peerReady=true;status();
      }
      var items:Array<Dynamic>=row.items;
      for(obj in items)if(host){
-      if(obj!=null && obj.s!=null && Std.isOfType(obj.s,Int) && obj.s>seenSeq &&
+      if(obj!=null && obj.loaded!=null && Std.isOfType(obj.loaded,Int) && obj.loaded>remoteEpoch && obj.loaded<=epoch+1){
+       remoteEpoch=obj.loaded;remoteArea=obj.area;remotePart=obj.part;remoteSamples=[];remoteMenus=[];
+      }else if(obj!=null && obj.s!=null && Std.isOfType(obj.s,Int) && obj.s>seenSeq && obj.e==epoch && remoteEpoch==epoch &&
          Std.isOfType(obj.m,Int) && obj.m>=0 && obj.m<8192){
        seenSeq=obj.s;remoteLeaseAt=Lib.getTimer();remoteSamples.push({n:obj.s,m:obj.m});
-      }else if(obj!=null && obj.ui!=null && (obj.ui==13 || obj.ui==14 || obj.ui==15 || obj.ui==16)){
+      }else if(obj!=null && obj.ui!=null && obj.e==epoch && remoteEpoch==epoch && (obj.ui==13 || obj.ui==14 || obj.ui==15 || obj.ui==16)){
        if(remoteMenus.length<16)remoteMenus.push(obj.ui);else{log("UI request overflow");fail();return;}
       }
      }else{
@@ -525,17 +579,18 @@ class Sync {
  }
  static function before(e:Event){
   if(stopped){e.stopImmediatePropagation();return;}
+  if(waitLevel()){e.stopImmediatePropagation();return;}
   guardHeroes();
   if(host){
    applyRemote();
   }else{
-   if(queue.length==0 || queue[0].path!=null){e.stopImmediatePropagation();return;}
+   if(queue.length==0 || queue[0].path!=null || queue[0].epoch!=epoch){e.stopImmediatePropagation();return;}
    // Keep queue order across UI commands; drain bounded batches of paused
    // snapshots without executing physics. After a stall catch up at at most
    // four confirmed logical ticks per display frame, not an unbounded loop.
    var extra=queue.length>12?3:1;
    while(extra-->0 && scene!=null && queue.length>1 &&
-      queue[0].path==null && queue[1].path==null && !gc.isFramePk){
+      queue[0].path==null && queue[1].path==null && queue[1].epoch==epoch && !gc.isFramePk){
     var paused=queue[0].paused==true;
     if(gc.isStopGame && !paused)break;
     var c:Dynamic=ApplicationDomain.currentDomain.getDefinition("my.MainGame");
@@ -545,7 +600,7 @@ class Sync {
     if(!paused && !gc.isStopGame && !gc.isFramePk)game.renderGame();
     after(null);
    }
-   if(scene==null || queue.length==0 || queue[0].path!=null){e.stopImmediatePropagation();return;}
+   if(scene==null || queue.length==0 || queue[0].path!=null || queue[0].epoch!=epoch){e.stopImmediatePropagation();return;}
    // Do not advance the local world during a host-paused frame.
    var paused=queue[0].paused==true;
    if(gc.isStopGame && !paused){
@@ -582,27 +637,63 @@ class Sync {
   // FAST keeps a one-sample local pulse rather than replaying an unlimited
   // backlog of obsolete transitions; SYNC applies host's latest state.
   var next:Int=preview?lastSample:partner;
+  if(preview && jumpSamples.length>0){
+   var edge=jumpSamples.shift();
+   next=(next&~JUMP)|edge.bit;
+   if(edge.bit!=0 && (shown&JUMP)==0 && !packet.paused){
+    cancelArc();arcSeq=edge.seq;
+   }
+  }
   applyKeys(next,second,shown);shown=next;
  }
  static function snap(d:Dynamic,hero:Bool):Dynamic{
   if(d==null)return null;
   var s:Dynamic={x:d.x,y:d.y,vx:d.speed.x,vy:d.speed.y,k:type(d)};
-  if(hero){s.act=d.curAction;s.hp=d.roleProperies.getHHP();s.mp=d.roleProperies.getMMP();s.dead=d.isAlreadyDead || d.isReadyToDestroy && s.hp<=0;
+  if(hero){s.jumps=d.getJumpCount();s.act=d.curAction;s.hp=d.roleProperies.getHHP();s.mp=d.roleProperies.getMMP();s.dead=d.isAlreadyDead || d.isReadyToDestroy && s.hp<=0;
    var user=d.getPlayer();if(user!=null){
     s.bagua=user.isRealiveByBagua;
     var item=user.getCurEquipByType("zbsp");s.reviveItem=item==null?"":item.getFillName();
    }
   }
-  else {s.hp=d.getHp();s.id=d.entityId;s.boss=d.isBoss;s.act=d.curAction;s.name=d.monsterName;
+  else {s.nid=MobSync.identify(d);s.maxHp=d.getSHp();s.visible=d.visible;s.alpha=d.alpha;
+   var clip=d.getBBDC();if(clip!=null)s.face=clip.getDirect();
+   s.hp=d.getHp();s.id=d.entityId;s.boss=d.isBoss;s.act=d.curAction;s.name=d.monsterName;
    if(s.hp<=0 && s.act=="dead")s.src=actorTarget(d.getCurAttackTarget());
   }
   return s;
+ }
+ // Match the delayed host jump to the local tick that produced the same
+ // input, not to the current altitude. Native collision and attack logic
+ // keeps running once; never replay its damage, sound or pickup callbacks.
+ static function retainArc(d:Dynamic,s:Dynamic):Bool{
+  if(arcSeq<0)return false;
+  if(!preview || s.jumps==null || s.hp<=0 || s.hp<d.roleProperies.getHHP() ||
+     s.act=="hurt" || d.curAction=="hurt" || d.curAction=="dead" ||
+     Math.abs(d.x-s.x)>180 || arc.length>=96){
+   cancelArc();return false;
+  }
+  var count:Int=d.getJumpCount();
+  if(packet.paused==true)return true;
+  arc.push({y:d.y,vy:d.speed.y,count:count});
+  if(confirmedSeq<arcSeq){
+   if(arc.length<=18)return true;
+   cancelArc();return false;
+  }
+  // Frame skew near a platform or a denied jump must not override
+  // an authoritative landing indefinitely.
+  var prior=arc[++arcCursor];
+  if(count==0 && s.jumps==0 && arcCursor>1){cancelArc();return false;}
+  var divergence=Math.abs(prior.y-s.y)>54 || Math.abs(prior.vy-s.vy)>9 || prior.count!=s.jumps;
+  arcMisses=divergence?arcMisses+1:0;
+  if(arcMisses>3){cancelArc();return false;}
+  return true;
  }
  static function fix(d:Dynamic,s:Dynamic,hero:Bool){
   if(s==null || d==null || type(d)!=s.k)return;
   if(hero){
    var index=d==gc.hero2?1:0;
    if(s.dead==true){
+    if(index==1)cancelArc();
     heroDiffAt[index]=-1;
     if(!d.isAlreadyDead && !d.isReadyToDestroy){
      var c:Dynamic=ApplicationDomain.currentDomain.getDefinition("event.CommonEvent");
@@ -666,18 +757,20 @@ class Sync {
   }
   var delta=Math.abs(d.x-s.x)+Math.abs(d.y-s.y);
   // Only preview P2. Damage, death, large errors and resource totals stay authoritative.
-  var predict=hero && d==gc.hero2 && preview && delta<96 && s.hp>0 &&
+  var air=hero && d==gc.hero2 && retainArc(d,s);
+  var predict=air || hero && d==gc.hero2 && preview && delta<96 && s.hp>0 &&
    s.hp>=d.roleProperies.getHHP() && s.act!="hurt" && d.curAction!="dead" &&
    ((Lib.getTimer()-changedAt<500 && (sent.length>0 || inputs.length>0)) ||
     (shown & 3)!=0 && shown==partner && d.curAction=="walk" && s.act=="walk" && Math.abs(d.y-s.y)<2);
   if(!predict && hero && d.curAction!=s.act && s.hp>0 && d.curAction!="dead"){
    switch(s.act){
-    case "wait","wait2","walk","hurt","jump","hit1": d.setAction(s.act);
+    case "wait","wait2","walk","hurt","jump1","jump2","jump3","hit1": d.setAction(s.act);
     default:
    }
   }
   if(!predict){d.x=s.x;d.y=s.y;d.speed.x=s.vx;d.speed.y=s.vy;}
   if(hero){
+   if(!predict && s.jumps!=null && d.getJumpCount()!=s.jumps)d.setJumpCount(s.jumps);
    if(test && !predict && delta>=30)log("corrected "+delta+" to "+d.x);
    var c:Dynamic=ApplicationDomain.currentDomain.getDefinition("event.CommonEvent");
    var props=d.roleProperies;
@@ -693,64 +786,24 @@ class Sync {
  static var lastMonsterWarning=-10000;
  static function syncMonsters(mobs:Array<Dynamic>,states:Array<Dynamic>){
   if(states==null)return;
-  var localCounts:Map<String,Int>=new Map();
-  var remoteCounts:Map<String,Int>=new Map();
-  for(m in mobs)if(m!=null){var k=type(m);localCounts.set(k,(localCounts.exists(k)?localCounts.get(k):0)+1);}
-  for(s in states)if(s!=null){var k:String=s.k;remoteCounts.set(k,(remoteCounts.exists(k)?remoteCounts.get(k):0)+1);}
-  var used:Array<Dynamic>=[];
-  var unmatched=0;
-  for(s in states){
-   if(s==null)continue;
-   var choice:Dynamic=null;
-   var count=0;
-   if(s.id!=null && s.id!=0){
-    for(m in mobs)if(m!=null && type(m)==s.k && m.entityId==s.id && used.indexOf(m)<0){choice=m;count++;}
-   }else if(localCounts.get(s.k)==1 && remoteCounts.get(s.k)==1){
-    for(m in mobs)if(m!=null && type(m)==s.k && m.monsterName==s.name && used.indexOf(m)<0){choice=m;count++;}
-   }else if(localCounts.get(s.k)==remoteCounts.get(s.k)){
-    // Preserve ordinary original spawn correspondence when both populations
-    // of this class have equal cardinality. Do not cross-match a missing mob.
-    var nearest:Dynamic=null;var best=1e20;var secondBest=1e20;
-    for(m in mobs)if(m!=null && type(m)==s.k && m.monsterName==s.name && used.indexOf(m)<0){
-     var dist=Math.abs(m.x-s.x)+Math.abs(m.y-s.y);
-     if(dist<best){secondBest=best;best=dist;nearest=m;}
-     else if(dist<secondBest)secondBest=dist;
-    }
-    if(nearest!=null && best<96 && secondBest-best>12){
-     // Also require that this local object is uniquely nearest to this remote
-     // state; do not pair two crossing identical mobs by arbitrary order.
-     var competing=false;
-     for(other in states)if(other!=null && other!=s && other.k==s.k && other.name==s.name &&
-       Math.abs(nearest.x-other.x)+Math.abs(nearest.y-other.y)<=best+12)competing=true;
-     if(!competing){choice=nearest;count=1;}
-    }
-   }
-   if(choice!=null && count==1){
-    used.push(choice);
-    if((choice.isReadyToDestroy || choice.curAction=="dead") && s.hp>0)unmatched++;
-    fix(choice,s,false);
-   }else unmatched++;
-  }
-  // Never resurrect, invent drops, or delete unmatched objects.
-  // A divergent local population requires authoritative spawn/death work.
-  var populationMismatch=unmatched>0;
-  for(k in localCounts.keys())if(localCounts.get(k)!=remoteCounts.get(k))populationMismatch=true;
-  for(k in remoteCounts.keys())if(remoteCounts.get(k)!=localCounts.get(k))populationMismatch=true;
+  var matched=MobSync.apply(gc,mobs,states,fix,log);
+  var populationMismatch=matched!=states.length || matched!=mobs.length;
   if(populationMismatch){
    if(monsterDiffAt<0)monsterDiffAt=Lib.getTimer();
    if(Lib.getTimer()-monsterDiffAt>1200){
     monsterWarningUntil=Lib.getTimer()+3000;status();
     if(Lib.getTimer()-lastMonsterWarning>1000){
-     lastMonsterWarning=Lib.getTimer();log("MOBS DIFF host="+states.length+" guest="+mobs.length+" matched="+used.length);
+     lastMonsterWarning=Lib.getTimer();log("MOBS DIFF host="+states.length+" guest="+mobs.length+" matched="+matched);
     }
    }
   }else{monsterDiffAt=-1;monsterWarningUntil=0;}
  }
  static function after(_:Event){
+  if(stopped || waitingAt!=0)return;
   try{
    var mobs:Array<Dynamic>=gc.pWorld.monsterArray;
    if(host){
-    var a:Dynamic={n:++tick,a:local,ae:pendingHost,b:partner,ackSeq:appliedSeq,paused:gc.isStopGame,h1:snap(gc.hero1,true),h2:snap(gc.hero2,true)};
+    var a:Dynamic={epoch:epoch,area:gc.curStageAndCurLevel.curStage,part:gc.curStageAndCurLevel.curLevel,n:++tick,a:local,ae:pendingHost,b:partner,ackSeq:appliedSeq,paused:gc.isStopGame,h1:snap(gc.hero1,true),h2:snap(gc.hero2,true)};
     pendingHost=[];
     if(mobs!=null){
     var dying:Array<Dynamic>=[];var newDeath=false;
@@ -760,14 +813,14 @@ class Sync {
     deathMobs=dying;
     if(tick%3==0 || newDeath)a.m=[for(m in mobs)snap(m,false)];
    }
-   if(tick%3==0)a.loot=groundLoot();
+   LootSync.capture(a);
     pending.push(a);if(!busy && !stopped)poll();
    }else if(packet!=null){
     tick=packet.n;
     if(test && tick==72 && gc.hero2!=null)gc.hero2.x+=100;
     fix(gc.hero1,packet.h1,true);fix(gc.hero2,packet.h2,true);
     if(packet.m!=null && mobs!=null)syncMonsters(mobs,packet.m);
-    if(packet.loot!=null)checkLoot(packet.loot);
+    if(!LootSync.apply(packet)){lootWarningUntil=Lib.getTimer()+3000;status();}
     packet=null;
    }
    if(test && tick%12==0 && gc.hero2!=null)log("tick="+tick+" pos="+gc.hero2.x+" action="+gc.hero2.curAction+" keys="+partner+" hp="+gc.hero2.roleProperies.getHHP()+" p1="+gc.hero1.x+" q="+queue.length);

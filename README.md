@@ -1,6 +1,14 @@
-# 造梦西游本地启动器 v1.6.11
+# 造梦西游本地启动器 v1.7.0
 
 Windows 本地启动器及第三代双人联机工具。两端分别运行 Ruffle，房主管理联机存档。支持物理网卡直连和兼容模式。
+
+## 下载与联机
+
+[下载 v1.7.0 完整包](https://github.com/K1nomotoSakura/zmxy/releases/tag/v1.7.0)。请在 Release 附件中选择 **zmxy-v1.7.0-win64-full.zip**。GitHub 自动生成的 Source code 压缩包仅包含源码。
+
+完整包包含三代本体、Ruffle 和 Python。一、二代需自行导入。解压后运行「一键配置.cmd」，再打开 Launcher.exe。双方均需使用 v1.7.0，不要用旧版加入新版房间。
+
+已有 TCP 穿透时，选穿透模式，双方 UDP 端口填 0 即可。混合模式由 TCP 承载完整消息，UDP 并行加速按键。打洞需双方主动开启并提供 STUN 地址，可能暴露公网地址。TCP 断开后仍需重开房间。更多细节见 [双人联机说明](双人联机.txt)。
 
 ## 构建
 

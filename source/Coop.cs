@@ -14,10 +14,10 @@ using System.Threading;
 using System.Windows.Forms;
 
 
-// The legacy transport keeps its original handshake (4). Only explicit
-// native/direct rooms use handshake 5 and the optional authenticated probe.
+// Both transports negotiate optional input acceleration after TLS authentication.
+// Reject older peers before any save data is transmitted.
 static class DirectGreeting {
-    internal const int RelayVersion=4, DirectVersion=5, Probe=1, Join=0, Confirm=172;
+    internal const int RelayVersion=6, DirectVersion=7, Probe=1, Join=0, Confirm=172;
     internal const int Samples=5;
     internal static string Sample(SslStream stream){
         var samples=new double[Samples];
@@ -43,10 +43,11 @@ static class DirectGreeting {
 // Guard the selected socket throughout the connection; never change the
 // user's routing table. A route or source change closes the socket.
 sealed class LinkMonitor:IDisposable{
-    readonly TcpClient connection;readonly RouteChoice local;readonly IPAddress remote;
+    readonly UdpLink udp;readonly TcpClient connection;readonly RouteChoice local;readonly IPAddress remote;
     readonly Action<string> show;readonly System.Threading.Timer timer;
     volatile bool disposed;int running;
-    internal LinkMonitor(TcpClient connection,RouteChoice local,IPAddress remote,Action<string> show){
+    internal LinkMonitor(TcpClient connection,RouteChoice local,IPAddress remote,Action<string> show,UdpLink udp){
+        this.udp=udp;
         this.connection=connection;this.local=local;this.remote=remote;this.show=show;
         timer=new System.Threading.Timer(Check,null,0,1500);
     }
@@ -54,7 +55,7 @@ sealed class LinkMonitor:IDisposable{
         if(disposed || Interlocked.Exchange(ref running,1)!=0)return;
         try{
             if(local!=null)DirectNet.VerifySocket(connection,local,remote);
-            if(!disposed)show((local!=null?"物理接口 "+local.Name+" · ":"兼容连接 · ")+"TCP RTT "+DirectNet.Rtt(connection.Client));
+            if(!disposed)show((local!=null?"物理接口 "+local.Name+" · ":"兼容连接 · ")+"TCP RTT "+DirectNet.Rtt(connection.Client)+" · "+(udp==null?"纯 TCP":udp.Summary()));
         }catch(Exception ex){
             if(!disposed && local!=null){show("直连已停止："+ex.GetBaseException().Message);connection.Close();}
         }finally{Interlocked.Exchange(ref running,0);}
@@ -72,6 +73,9 @@ sealed class Room : IDisposable {
     internal bool Admitted{get{return admitted;}}
     volatile bool closed;volatile TcpClient active;
     public readonly string Code;
+    internal int UdpPort=-1;
+    internal string StunServer="";
+    internal RouteChoice StunRoute=null;
     public Action<string> Status=delegate{};
     public Action<string> Diagnostic=delegate{};
 #if DIRECT_TEST
@@ -151,7 +155,8 @@ sealed class Room : IDisposable {
                                 GuardActive(peer,remote);
                                 admitted=true;
                                 Status("双端已启动 · 已认证，正在准备双方游戏；请稍候。");
-                                using(var watch=new LinkMonitor(peer,direct,remote,Diagnostic))RunMatch(tls,true,Status);
+                                using(var udp=UdpLink.Negotiate(tls,peer,true,direct,UdpPort,null,StunServer,StunRoute))
+                                using(var watch=new LinkMonitor(peer,direct,remote,Diagnostic,udp))RunMatch(tls,true,Status);
                             }catch(Exception ex){Match.Note(true,"start",ex);Status(ex.GetBaseException().Message);}
                             finally{closed=true;admitted=false;listener.Stop();}
                             return;
@@ -167,7 +172,11 @@ sealed class Room : IDisposable {
 sealed class Guest : IDisposable {
     TcpClient client;
     volatile bool disposed;
-    LinkMonitor watch;
+    LinkMonitor watch;UdpLink udp;
+    internal int UdpPort=-1;
+    internal string StunServer="";
+    internal RouteChoice StunRoute=null;
+    internal string UdpHost="";
     public SslStream Link;
     public string ProbeRtt {get;private set;}
     public Action<string> Diagnostic=delegate{};
@@ -246,19 +255,24 @@ sealed class Guest : IDisposable {
             }
             client.ReceiveTimeout=6000;client.SendTimeout=3000;
             Endpoint=DirectNet.Endpoint(remote,port);
+            bool mismatch=false;
             var tls=new SslStream(client.GetStream(),false,delegate(object o,X509Certificate c,X509Chain chain,SslPolicyErrors errors){
                 if(c==null)return false;
                 using(var sha=SHA256.Create()){
                     var digest=sha.ComputeHash(c.GetRawCertData());int bad=0;
                     for(int i=0;i<32;i++)bad|=ticket[i]^digest[i];
-                    return bad==0;
+                    mismatch=bad!=0;return !mismatch;
                 }
             });
             try{
-                tls.AuthenticateAsClient("Coop",null,SslProtocols.Tls12,false);
+                try{tls.AuthenticateAsClient("Coop",null,SslProtocols.Tls12,false);}
+                catch{
+                    if(mismatch)throw new IOException("房间证书不匹配，请重新复制当前房间码，并核对穿透地址和端口。");
+                    throw;
+                }
                 tls.Write(ticket,32,16);
                 var version=direct!=null?DirectGreeting.DirectVersion:DirectGreeting.RelayVersion;
-                if(tls.ReadByte()!=version)throw new IOException("房间码或连接模式不一致。直连须双方选择新版直连；兼容连接须双方选择兼容模式。");
+                if(tls.ReadByte()!=version)throw new IOException("请双方更新到相同版本并选择相同的联机方式。");
                 tls.WriteByte((byte)version);
                 if(direct!=null){
                     tls.WriteByte((byte)(probe?DirectGreeting.Probe:DirectGreeting.Join));
@@ -269,12 +283,13 @@ sealed class Guest : IDisposable {
                     if(probe){tls.Dispose();client.Close();return;}
                 }
                 client.ReceiveTimeout=30000;
+                udp=UdpLink.Negotiate(tls,client,false,direct,UdpPort,UdpHost,StunServer,StunRoute);
                 Link=tls;
-                watch=new LinkMonitor(client,direct,remote,Diagnostic);
+                watch=new LinkMonitor(client,direct,remote,Diagnostic,udp);
             }catch{tls.Dispose();throw;}
         }catch{Dispose();throw;}
     }
-    public void Dispose(){disposed=true;var mon=watch;if(mon!=null)mon.Dispose();var socket=client;if(socket!=null)socket.Close();}
+    public void Dispose(){disposed=true;if(udp!=null)udp.Dispose();var mon=watch;if(mon!=null)mon.Dispose();var socket=client;if(socket!=null)socket.Close();}
 }
 
 static class Match {
@@ -328,22 +343,33 @@ static class Match {
                 if(Testing){info.WindowStyle=ProcessWindowStyle.Hidden;info.EnvironmentVariables["RUST_LOG"]="warn,avm_trace=info";}
                 using(var game=Process.Start(info)){
                     status("双端已启动  ·  "+(host?"房主负责选人和存档，等好友进入主菜单后再点击":"你控制二号角色，使用 WASD 和 J K L U I O"));
+                    var udp=UdpLink.For(link);
+                    Action<byte[]> deliver=delegate(byte[] data){
+                        lock(bridge.StandardInput)bridge.StandardInput.WriteLine(Convert.ToBase64String(data));
+                    };
+                    if(host && udp!=null)udp.SetReceiver(deliver);
                     var receive=new Thread(new ThreadStart(delegate{
                         try{
                             while(true){
                                 var data=Read(r,host?16384:131072);
-                                bridge.StandardInput.WriteLine(Convert.ToBase64String(data));
+                                if(host && udp!=null)udp.ReceiveTcp(data,deliver);
+                                else deliver(data);
                             }
                         }catch(Exception ex){
                             Note(host,"receive",ex);
-                            try{bridge.StandardInput.WriteLine("END");}catch(Exception){}
+                            if(udp!=null)udp.Dispose();
+                            try{lock(bridge.StandardInput)bridge.StandardInput.WriteLine("END");}catch(Exception){}
                         }
                     })){IsBackground=true};
                     receive.Start();
                     var transmit=new Thread(new ThreadStart(delegate{
                         try{
                             string line;
-                            while((line=bridge.StandardOutput.ReadLine())!=null)Send(w,Convert.FromBase64String(line));
+                            while((line=bridge.StandardOutput.ReadLine())!=null){
+                                var data=Convert.FromBase64String(line);
+                                if(!host && udp!=null)udp.SendInput(data);
+                                Send(w,data);
+                            }
                         }catch(Exception ex){Note(host,"send",ex);try{link.Close();}catch(Exception){}}
                     })){IsBackground=true};
                     transmit.Start();
