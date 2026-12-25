@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><title>造梦西游3 · 本地管理</title>
+<style>
+html,body{margin:0;background:#10131a;color:#e6edf3;font:14px/1.6 system-ui,"Microsoft YaHei"}
+header,footer{padding:12px 20px;background:#181c25}header{display:flex;align-items:center;gap:16px;flex-wrap:wrap}
+button{padding:5px 12px;cursor:pointer}main{display:flex;justify-content:center;padding:18px 0}
+ruffle-player{width:940px;height:590px;max-width:100vw;max-height:calc(100vw * 590 / 940)}
+#status{color:#a6e3a1}footer{color:#adb7c7}#error{color:#ff9696;white-space:pre-wrap}
+</style>
+<header><strong>造梦西游3 · 离线单机</strong><span>本地玩家</span><button onclick="location.reload()">重新打开游戏</button><button id="export">导出存档备份</button><button id="restore">恢复备份</button><input id="backup-file" type="file" accept=".json,application/json" hidden><span id="status">准备本地存档…</span></header>
+<main id="stage" style="align-items:center;min-height:220px"></main><footer>使用游戏内“保存”按钮存档。存档会同步备份到 deploy/local-saves。账号、充值、联机和排行榜服务在离线模式不可用。<div id="error"></div></footer>
+<script>
+const statusEl=document.getElementById('status');
+window.UniLogin={getUid:()=>1,getUname:()=> 'offline',getDisplayNameText:()=> '本地玩家',getUserLoginType:()=> 'local'};
+window.offlineNotice=message=>{document.getElementById('error').textContent=message;};
+window.offlineBackup=()=>{
+ try{
+  const storage={};for(let i=0;i<localStorage.length;i++){const key=localStorage.key(i);if(key.endsWith("//zmxy3_offline_v1"))storage[key]=localStorage.getItem(key);}
+  if(!Object.keys(storage).length)throw new Error('没有找到三代存档');
+  const xhr=new XMLHttpRequest();xhr.open('POST','/api/storage',false);xhr.setRequestHeader('Content-Type','application/json');xhr.send(JSON.stringify({version:1,storage}));
+  if(xhr.status!==200)throw new Error(xhr.responseText);
+  statusEl.textContent='已备份到本机 '+new Date().toLocaleTimeString();return true;
+ }catch(e){offlineNotice('存档备份失败，请保留当前窗口：'+e.message);return false;}
+};
+document.getElementById('export').onclick=async()=>{
+ const response=await fetch('/api/storage');if(!response.ok)return offlineNotice('读取备份失败');
+ const data=await response.json();
+ if(!Object.keys(data.storage).some(k=>k.endsWith('//zmxy3_offline_v1')))return offlineNotice('本地暂无存档可导出');
+ const url=URL.createObjectURL(new Blob([JSON.stringify(data)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download='造梦西游3-存档备份.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+};
+document.getElementById('restore').onclick=()=>document.getElementById('backup-file').click();
+document.getElementById('backup-file').onchange=async event=>{
+ try{
+  const file=event.target.files[0];if(!file)return;
+  if(file.size>16*1024*1024)throw new Error('备份文件超过16MB');
+  const backup=JSON.parse(await file.text());
+  if(backup.version!==1||!backup.storage||typeof backup.storage!=='object'||Array.isArray(backup.storage))throw new Error('备份格式不正确');
+  const entries=Object.entries(backup.storage).filter(([key])=>key.endsWith('//zmxy3_offline_v1'));
+  backup.storage=Object.fromEntries(entries);
+  const game=entries.find(([key])=>key.endsWith('//zmxy3_offline_v1'));
+  if(!game||typeof game[1]!=='string'||atob(game[1]).slice(6,10)!=='TCSO')throw new Error('没有找到有效的游戏存档');
+  if(!entries.every(([key,value])=>typeof value==='string'))throw new Error('存档数据不正确');
+  if(!confirm('将恢复这份备份，并重新打开游戏。当前磁盘存档会自动保留为历史备份。继续？'))return;
+  const response=await fetch('/api/restore',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(backup)});
+  if(!response.ok)throw new Error(await response.text());
+  location.reload();
+ }catch(e){offlineNotice('恢复失败，原存档已保留：'+e.message);}
+ finally{event.target.value='';}
+};
+window.RufflePlayer={config:{autoplay:'on',unmuteOverlay:'visible',splashScreen:false,allowScriptAccess:true,openUrlMode:'deny',upgradeToHttps:false,publicPath:'/ruffle/',base:location.origin+'/game/',urlRewriteRules:[[/^https?:\/\/(?!(?:127\.0\.0\.1|localhost)(?::\d+)?\/)([^/]+)\/(.*)$/,location.origin+'/remote/$1/$2']]}};
+async function boot(){
+ try{
+  const response=await fetch('/api/storage');if(!response.ok)throw new Error('无法读取磁盘存档');
+  const backup=await response.json();
+  const swf=await fetch('/offline.swf',{method:'HEAD'});
+  if(!swf.ok){
+    statusEl.textContent=Object.keys(backup.storage).length?'已有本地存档':'暂无本地存档';
+    document.getElementById('stage').textContent='尚未安装三代游戏本体。当前可管理存档，无法进入游戏。';
+    return;
+  }
+  for(const [key,value] of Object.entries(backup.storage))if(key.endsWith('//zmxy3_offline_v1'))localStorage.setItem(key,value);
+  const player=window.RufflePlayer.newest().createPlayer();document.getElementById('stage').appendChild(player);
+  await player.ruffle().load({url:'/offline.swf'});statusEl.textContent='本地存档已就绪';
+ }catch(e){offlineNotice('启动失败：'+e.message);}
+}
+</script><script src="/ruffle/ruffle.js" onload="boot()" onerror="offlineNotice('网页播放器缺失，请恢复启动器文件。')"></script></html>

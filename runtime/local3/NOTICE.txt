@@ -1,0 +1,9 @@
+The three files offline_server.py, save_format.py and test_offline_server.py come from:
+https://github.com/han-yi-1212/zmxy3-offline-deploy/tree/main/deploy
+Copyright (c) 2026 han-yi-1212. MIT license, see LICENSE.
+See https://github.com/han-yi-1212/zmxy3-offline-deploy/blob/main/THIRD_PARTY_NOTICES.md
+No client, original game files, game patcher or asset downloader is included.
+host.py adapts the directory layout, restricts loopback requests and controls the server lifetime.
+The bundled games/3/deploy/www/www.4399.com/offline.html is adapted from the same MIT repository,
+blob 05e5ce7504f3a053ae487bddc9d4c646bedbef34. Changes include missing-client handling and save filtering.
+Ruffle web 0.8.0 comes from @ruffle-rs/ruffle (see its LICENSE_MIT and LICENSE_APACHE).
