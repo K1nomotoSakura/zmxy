@@ -4,7 +4,7 @@ Windows 本地启动器及第三代双人联机工具。两端分别运行 Ruffl
 
 ## 下载与联机
 
-[下载 v1.7.0 完整包](https://github.com/K1nomotoSakura/zmxy/releases/tag/v1.7.0)。请在 Release 附件中选择 **zmxy-v1.7.0-win64-full.zip**。GitHub 自动生成的 Source code 压缩包仅包含源码。
+[下载 v1.7.0 完整包](https://github.com/K1nomotoSakura/zmxy/releases/tag/v1.7.0)。请把 Release 中的 **4 个分卷**（从 `zmxy-v1.7.0-win64-full.zip.001` 到 `.004`）全部下载到同一目录，保留原名，用 7-Zip 或 Bandizip 打开 `.001` 并解压一次。也可按发布页说明在 Windows 命令提示符中合并后解压。GitHub 自动生成的 Source code 压缩包仅包含源码。
 
 完整包包含三代本体、Ruffle 和 Python。一、二代需自行导入。解压后运行「一键配置.cmd」，再打开 Launcher.exe。双方均需使用 v1.7.0，不要用旧版加入新版房间。
 
