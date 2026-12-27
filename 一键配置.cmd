@@ -12,9 +12,9 @@ if not exist "Launcher.exe" (
     goto failed
 )
 echo 正在验证随包 Python 和三代运行模块...
-"runtime\python\python.exe" -I -B -c "import sys;sys.path.insert(0,'runtime/local3');import host,ssl,json,secrets,base64;from pathlib import Path;compile(Path('runtime/local3/sync.py').read_bytes(),'sync.py','exec');print('Python',sys.version.split()[0],'OK')"
+"runtime\python\python.exe" -I -B -c "import sys;sys.path.insert(0,'runtime/local3');import host,ssl,json,secrets,base64,guest_world;from pathlib import Path;compile(Path('runtime/local3/sync.py').read_bytes(),'sync.py','exec');p=Path('games/3/run/gamefile.swf');p.is_file() and guest_world.prepare(p.read_bytes(),True);print('Python',sys.version.split()[0],'OK')"
 if errorlevel 1 (
-    echo 随包 Python 或三代运行模块不完整，请重新解压 runtime 目录。
+    echo 随包 Python、联机模块或三代本体版本不匹配，请重新解压同版完整包。
     goto failed
 )
 start "" /wait "Launcher.exe" --setup

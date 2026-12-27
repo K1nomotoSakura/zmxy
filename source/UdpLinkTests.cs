@@ -44,7 +44,7 @@ static class UdpLinkTests {
     }
     static void Assert(bool ok,string message){if(!ok)throw new Exception(message);}
     static byte[] Batch(int s){
-        return Encoding.UTF8.GetBytes("{\"items\":[{\"s\":"+s+",\"m\":32,\"e\":1}],\"proto\":171,\"ready\":true}");
+        return Encoding.UTF8.GetBytes("{\"items\":[{\"s\":"+s+",\"m\":32,\"e\":1}],\"proto\":180,\"ready\":true}");
     }
     static void Order(){
         var rng=new Random(5);
@@ -54,7 +54,7 @@ static class UdpLinkTests {
             var expected=new List<string>();var got=new List<string>();
             Action<byte[]> write=b=>got.Add(Convert.ToBase64String(b));
             for(int i=1;i<=160;i++){
-                var d=i%13==0?Encoding.UTF8.GetBytes("{\"proto\":171,\"ready\":true,\"items\":[{\"s\":"+i+",\"m\":0},{\"loaded\":1,\"area\":1,\"part\":2}]}"):Batch(i);
+                var d=i%13==0?Encoding.UTF8.GetBytes("{\"proto\":180,\"ready\":true,\"items\":[{\"s\":"+i+",\"m\":0},{\"loaded\":1,\"area\":1,\"part\":2}]}"):Batch(i);
                 expected.Add(Convert.ToBase64String(d));
                 tls.Enqueue(d);
                 var dup=tx.Preview(d);

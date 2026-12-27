@@ -6,9 +6,17 @@ from datetime import datetime
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import outfit
-import boss_drop
+import guest_world
 root = Path(__file__).resolve().parents[2]
 games = root / "games/3"
+try:
+    source = (games/'run/gamefile.swf').read_bytes()
+    guest = '--replica' in sys.argv
+    movie = guest_world.prepare(source, guest)
+    del source
+except (ValueError, OSError):
+    print("UNSUPPORTED", flush=True)
+    sys.exit(2)
 token = secrets.token_hex(16)
 lock = threading.Lock()
 pending = []
@@ -43,9 +51,10 @@ class Bridge(BaseHTTPRequestHandler):
             data=outfit.fallback(games/'run',name)
             if data is None:return self.send_error(404)
             return self.reply(data,'application/x-shockwave-flash')
-        data=path.read_bytes()
         if name=='gamefile.swf':
-            data=boss_drop.apply(data)
+            data=movie
+        else:
+            data=path.read_bytes()
         if name in ('original.swf','gamefile.swf'):
             import zlib
             body=zlib.decompress(data[8:]) if data[:3]==b'CWS' else data[8:]

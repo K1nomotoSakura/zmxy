@@ -1,10 +1,19 @@
-# 造梦西游本地启动器 · 开发交接
+# 造梦西游本地启动器 · 开发交接 · v1.8.0 实验版
 
 Windows x64 启动器，当前可运行《造梦西游 3》单人和双人模式。一、二代只有导入入口。双人模式中，两台电脑各自运行 Ruffle 和原版 24 帧逻辑，由房主负责选关、存档和状态校正。网络上传输按键、事件和状态，画面与声音由本机生成。
 
-**首次接手建议先跑通 v1.7.0 的纯 TCP 双端，再改一个模块。** 这样遇到不同步时，可以先排除穿透和 UDP 的影响。
+**首次接手建议先跑通 v1.8.0 的纯 TCP 双端，再改一个模块。** 这样遇到不同步时，可以先排除穿透和 UDP 的影响。
 
-[下载 v1.7.0 完整包](https://github.com/K1nomotoSakura/zmxy/releases/tag/v1.7.0) · [对应源码](https://github.com/K1nomotoSakura/zmxy/tree/v1.7.0) · [玩家说明](使用说明.txt) · [双人联机与更新记录](双人联机.txt)
+[下载 v1.7.0 参考包](https://github.com/K1nomotoSakura/zmxy/releases/tag/v1.7.0) · [对应源码](https://github.com/K1nomotoSakura/zmxy/tree/v1.7.0) · [玩家说明](使用说明.txt) · [双人联机与更新记录](双人联机.txt)
+
+## 本版的联机边界
+
+双方需使用同一版本。房主的 Flash 实例承担游戏逻辑和存档，客机在本机渲染并预测操作。玩家角色阵亡不会关闭房主进程。P1 阵亡后 P2 可继续战斗，结算操作仍归房主。游戏窗口和大厅都要保持运行。
+
+- [sync.py](runtime/local3/sync.py) 在联机启动时校验随包游戏。只有加入方使用 `--replica`。[guest_world.py](runtime/local3/guest_world.py) 只修改内存副本，保留磁盘上的游戏文件。两端均通过原版加载路径提前加载年兽素材。单人路径不经过该模块。
+- 客机停用常规刷怪计时、拦路点自动放行、第一关飞鸟和年兽的独立生成，以及基础怪物 AI 和本地扣血。房主每个逻辑帧发送完整怪物表和拦路点。客机按关卡和网络 ID 匹配，缺怪时调用原版工厂。收到死亡后再执行原生死亡流程。换本体后需要重新确认所有方法与偏移，不能只换校验值。
+- [Sync.hx](source/Sync.hx) 仅在收到本关有效胜利选择、旧帧处理完毕且结算页仍缺失时，补走一次原版胜利流程。不会凭本地计时宣布通关。
+- 特殊召唤、独立关卡脚本、弹道、部分复活道具和特效仍依赖本地游戏。完整怪物表会增加带宽。公网丢包、长局和全部 Boss 需要继续实测。该设计没有独立常驻服务器，房主关闭游戏会中断会话。
 
 ## 1. 从空目录到能运行
 
@@ -68,7 +77,7 @@ if ($LASTEXITCODE -ne 0) { throw '运行环境检查失败' }
 
 用开发目录下的独立测试档，先关闭已有游戏。普通大厅会读写该目录的正式联机档。需要保留进度时先备份 `data`。
 
-1. 启动两次 `Coop.exe`，两边都选“穿透 / 虚拟局域网”，UDP 填 `0`，不勾选打洞。
+1. 启动两次 `Coop.exe`，房主选“创建世界”，好友选“加入世界”。两边都选“穿透 / 虚拟局域网”，在“设置 UDP”里填 `0`，不勾选打洞。
 2. 房主监听 `127.0.0.1`，TCP 填一个空闲端口，如 `28630`，创建房间并复制房间码。
 3. 客机的好友地址填 `127.0.0.1`，TCP 同样填 `28630`，粘贴房间码并加入。重建房间后必须重新复制房间码。
 4. 两个 Ruffle 窗口都显示在线后，房主选择双人并进入第一关。聚焦客机，用 WASD 移动、J 攻击、K 连跳，F8 对比 FAST 和 SYNC。
@@ -105,7 +114,7 @@ if ($LASTEXITCODE -ne 0) { throw '运行环境检查失败' }
 - **输入有两条路径，只执行一次。** TCP/TLS 始终传送完整可靠流。可选 UDP 提前发送纯按键批次，按顺序去重。菜单、存档、怪物、掉落和结算仍走 TCP。改输入 JSON 字段时同时检查 `InputLane.Classify`，否则可能仍能玩，实际却只走 TCP。
 - **区分角色预测和游戏结果。** FAST 对照按键序号和跳跃历史，SYNC 等待房主状态。比较同一时刻的轨迹，避免拿旧高度直接覆盖当前二段跳。不要为补帧重复调用整段战斗逻辑，伤害、音效和拾取都有副作用。
 - **切关有独立编号。** 重试同一关也会增加 `epoch`。房主等待客机确认关卡，客机等本关首帧。丢弃过时战斗帧前，先处理其中已确认的拾取。不要简单清空整个队列。
-- **版本号分层。** v1.7.0 的兼容握手为 `6`，物理直连为 `7`，游戏消息 `proto` 为 `171`。若变更不兼容格式，同步检查 `DirectGreeting`、收发两端和测试样例。双方使用相同构建。
+- **版本号分层。** v1.8.0 的兼容握手为 `8`，物理直连为 `9`，游戏消息 `proto` 为 `180`，邀请前缀为 `ZM18`。若变更不兼容格式，同步检查 `DirectGreeting`、收发两端和测试样例。双方使用相同构建。
 - **保持 24 Hz。** 原版游戏的物理、动作和计时依赖帧推进。直接提高 SWF 帧率会改变游戏速度。
 
 ## 4. 回归测试与排障
@@ -120,7 +129,7 @@ $csc = "$env:SystemRoot\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
 if ($LASTEXITCODE -ne 0) { throw '传输测试编译失败' }
 .\UdpLinkTests.exe
 if ($LASTEXITCODE -ne 0) { throw '传输测试失败' }
-.\runtime\python\python.exe -I -B -c "import sys,runpy;sys.path.insert(0,'runtime/local3');runpy.run_module('test_offline_server',run_name='__main__')"
+.\runtime\python\python.exe -I -B -c "import sys,unittest;sys.path.insert(0,'runtime/local3');unittest.main(module=None,argv=['tests','test_offline_server','test_guest_world'])"
 ~~~
 
 [UdpLinkTests.cs](source/UdpLinkTests.cs) 覆盖输入重放、丢失、乱序、IPv4/IPv6 回环、禁用 UDP、端口冲突、不可达和模拟 STUN。[离线服务测试](runtime/local3/test_offline_server.py) 使用临时数据。**正式构建不要定义 `DIRECT_TEST` 或 `pairtest`。** 原开发机的双实例自动操作脚本和验收日志未随仓库发布。若需要复现那套自动化，请向维护者索取 `170合并验收/测试脚本`，并单独准备测试存档。
