@@ -2,7 +2,7 @@ using System;
 using System.Windows;
 using System.Windows.Media;
 
-// Three original landscape illustrations. All coordinates are in the 280 x 360 design space.
+// Three original landscape illustrations. All coordinates are in the 980 x 354 design space.
 static class Scenery {
     static Brush Ink(string color) {
         return new SolidColorBrush((Color)ColorConverter.ConvertFromString("#"+color));
@@ -24,14 +24,14 @@ static class Scenery {
         using(var c=g.Open()) {
             c.BeginFigure(new Point(0,365),true,true);
             double n=0;
-            for(int i=0;i<280;i++) {
-                double v=(double)i*(ys.Length-1)/280;
+            for(int i=0;i<980;i++) {
+                double v=(double)i*(ys.Length-1)/980;
                 int p=(int)v;
                 n=n*0.83+(rnd.NextDouble()-.5)*rough;
                 c.LineTo(new Point(i,ys[p]+(ys[p+1]-ys[p])*(v-p)+n),true,false);
             }
-            c.LineTo(new Point(282,ys[ys.Length-1]),true,false);
-            c.LineTo(new Point(282,365),true,false);
+            c.LineTo(new Point(982,ys[ys.Length-1]),true,false);
+            c.LineTo(new Point(982,365),true,false);
         }
         d.DrawGeometry(b,null,g);
     }
@@ -76,89 +76,94 @@ static class Scenery {
     static void Mist(DrawingContext d, Random rand, int y,int count) {
         Brush b=Ink("32FFF2CF");
         for(int j=0;j<count;j++) {
-            double x=rand.Next(-20,300), h=rand.Next(y,y+34);
+            double x=rand.Next(-20,1000), h=rand.Next(y,y+34);
             d.DrawEllipse(b,null,new Point(x,h),rand.Next(12,76),rand.NextDouble()*1.2+.2);
         }
     }
+    // Letterbox and chapter thumbnails use the same drawing, at different crops.
     public static DrawingImage Draw(int chapter) {
         var art=new DrawingGroup();
-        Random rand=new Random(150+chapter);
-        using(var d=art.Open()) {
-            d.PushClip(new RectangleGeometry(new Rect(0,0,280,360),8,8));
-            bool sea=chapter==1, fire=chapter==2;
-            Brush dark=Ink(sea?"123B40":fire?"391722":"172745");
-            Brush night=Ink(sea?"092B31":fire?"220F1A":"0B1834");
-            Brush gold=Ink("FFE3A1");
-            d.DrawRectangle(sea?Fade("62ADAB","FFF2C0"):fire?Fade("762739","FFB15E"):Fade("193169","DFACBC"),null,new Rect(0,0,280,220));
-            int cx=sea?168:fire?140:111;
-            for(int r=72;r>48;r-=3) Dot(d,Ink("09FFE8A3"),cx,85,r);
-            Dot(d,sea?Ink("FFF3CD"):fire?Ink("FFBD64"):Ink("FFF1CD"),cx,85,46);
-            if(fire) Dot(d,Ink("9F3434"),140,85,40);
-            if(!sea) for(int i=0;i<66;i++) Dot(d,gold,rand.Next(280),rand.Next(114),rand.NextDouble()*.8);
-            Mist(d,rand,67,19);
-            Ridge(d,rand,Ink(sea?"6FA7A0":fire?"B64E3E":"847EAA"),new[]{132,110,129,102,146,134,164,119,139,98,126,100},4);
-            if(sea) {
-                Ridge(d,rand,Fade("347B7F","B6D0AA"),new[]{88,105,143,167,129,171,186,174,155,131,112,84},6);
-                Mist(d,rand,151,26);
-                Ridge(d,rand,Fade("1E575A","70A394"),new[]{122,97,133,130,137,189,190,196,173,165,184,122},5);
-                Tower(d,62,132,.41,3,dark,gold);
-                Shape(d,Fade("C7EBD9","76ACA3"),"M85,135 Q105,139 113,172 L122,234 97,235 Q100,153 85,135");
-                Stroke(d,Ink("E6F4D6"),1.4,"M85,135 Q110,140 115,210 M89,139 Q105,147 106,190");
-                for(int i=0;i<4;i++) {
-                    d.PushTransform(new TranslateTransform(122+i*14,63+Math.Sin(i*2)*10));
-                    d.PushTransform(new ScaleTransform(1-i*.13,1-i*.13));
-                    Shape(d,dark,"M-9,-3 Q-3,-3 0,0 Q3,-5 10,-5 Q4,-4 0,3 Q-3,-1 -9,-3");
-                    d.Pop();d.Pop();
-                }
-                Mist(d,rand,199,42);
-                Tree(d,rand,dark,240,193,-1.12);
-                Ridge(d,rand,dark,new[]{160,179,197,243,239,210,190,156},5);
-                Tree(d,rand,night,24,204,.95);
-            } else if(fire) {
-                Ridge(d,rand,Fade("802232","E57140"),new[]{94,144,129,155,195,187,143,156,98},5);
-                for(int x=0;x<=280;x+=35) if(x<80 || x>200)
-                    Tower(d,x,184,.42+(x%3)*.08,3,Ink("682432"),gold);
-                Mist(d,rand,171,22);
-                Shape(d,dark,"M0,162 L55,188 225,188 280,159 280,360 0,360 Z");
-                Shape(d,Fade("FFAD53","AE2829"),"M118,187 Q140,190 162,187 L250,295 30,295 Z");
-                for(int i=0;i<15;i++){
-                    double h=i+i*i*.36;
-                    d.DrawRectangle(dark,null,new Rect(117-h*.8,190+h,46+h*1.6,.7+i*.28));
-                }
-                Shape(d,night,"M84,195 L89,117 191,117 196,195 164,195 162,164 C162,133 118,133 118,164 L116,195 Z");
-                Roof(d,night,gold,140,121,159);
-                Tower(d,140,116,.82,1,night,gold);
-                for(int x=78;x<=202;x+=124){
-                    d.DrawLine(new Pen(night,1),new Point(x,121),new Point(x,163));
-                    d.DrawEllipse(Ink("FF6732"),null,new Point(x,142),6,9);
-                    Dot(d,gold,x,142,3);
-                    d.DrawRectangle(gold,null,new Rect(x-1,152,2,7));
-                }
-                for(int i=0;i<82;i++) Dot(d,gold,rand.Next(280),rand.Next(161,266),rand.NextDouble()*1.2);
-            } else {
-                Ridge(d,rand,Fade("40548B","D2B4C4"),new[]{162,141,176,161,181,136,169,105,148},5);
-                Tower(d,46,180,.64,3,Ink("39497C"),gold);
-                Tower(d,231,153,.45,3,Ink("39497C"),gold);
-                Tower(d,148,164,.87,4,dark,gold);
-                Tower(d,102,174,.61,2,dark,gold);
-                Tower(d,198,176,.64,2,dark,gold);
-                Shape(d,dark,"M46,183 L102,166 159,157 257,186 165,252 88,234 Z");
-                for(int i=0;i<3;i++){
-                    Brush b=Ink(i==0?"F6D7BD":i==1?"ABA6C5":"52638F");
-                    for(int x=-12;x<320;x+=14) Dot(d,b,x,200+Math.Sin(x*.033+i)*12+i*16,rand.Next(13,34));
-                    d.DrawRectangle(b,null,new Rect(0,208+i*16,280,80));
-                }
-                Mist(d,rand,198,36);
-                Ridge(d,rand,dark,new[]{169,204,244,266,246,213,188},4);
-                Tree(d,rand,night,262,211,-.83);
+        Random rand=new Random(551+chapter);
+        bool sea=chapter==1, fire=chapter==2;
+        using(var d=art.Open()){
+            d.PushClip(new RectangleGeometry(new Rect(0,0,980,354)));
+            Brush deep=Ink(fire?"321521":sea?"113737":"072D33");
+            Brush night=Ink(fire?"221321":sea?"0B292E":"07242A");
+            Brush gold=Ink(fire?"FFD681":"FFDF9F");
+            d.DrawRectangle(fire?Fade("551A36","FC9B57"):sea?Fade("367D85","FAE5AE"):Fade("105762","F1D5A1"), null,new Rect(0,0,980,354));
+            var glow=new RadialGradientBrush(Color.FromArgb(130,255,222,159),Colors.Transparent);
+            d.DrawEllipse(glow,null,new Point(763,130),352,320);
+            for(int i=0;i<150;i++) Dot(d,Ink("99F7DB9B"),rand.Next(980),rand.Next(134),rand.NextDouble());
+            double cx=sea?770:fire?711:742,cy=122;
+            for(int r=162;r>90;r-=4) Dot(d,Ink("07FFF1C1"),cx,cy,r);
+            d.DrawEllipse(Fade("FFF6CF","FFCA84"),null,new Point(cx,cy),90,90);
+            if(fire) Dot(d,Ink("BD4424"),cx,cy,83);
+            d.DrawEllipse(null,new Pen(Ink("55FEE3A9"),1),new Point(cx,cy),102,102);
+            Mist(d,rand,83,43);
+            Ridge(d,rand,fire?Fade("963137","FF9758"):Fade("4A8686","EED6AC"),new[]{103,135,92,164,136,106,180,151,207,184,214,159,102,172,155},8);
+            Mist(d,rand,180,56);
+            Brush mid=Ink(fire?"A93B36":sea?"367471":"2F666B");
+            Tower(d,572,210,.53,3,mid,gold);
+            Tower(d,884,190,.47,3,mid,gold);
+            Ridge(d,rand,fire?Fade("5C1E38","C04F38"):Fade("114950","79AB9B"),new[]{109,169,150,198,142,116,162,215,184,214,242,220,160,94},6);
+            var fog=Fade("00FEEBBA",fire?"FFA768":"EFCF98");
+            d.DrawRectangle(fog,null,new Rect(0,197,980,112));
+            Mist(d,rand,220,140);
+            // Bird silhouettes in the negative space beside the sun.
+            for(int i=0;i<8;i++){
+                double k=1.1-i*.09;
+                d.PushTransform(new TranslateTransform(520+18*i,62+15*Math.Sin(i*1.35)-i*3));
+                d.PushTransform(new ScaleTransform(k,k));
+                Shape(d,deep,"M-11,-5 Q-4,-5 0,0 Q4,-6 11,-6 Q5,-4 0,3 Q-5,-3 -11,-5");
+                d.Pop();d.Pop();
             }
-            Ridge(d,rand,night,new[]{205,234,252,272,259,217,206},4);
-            if(fire) d.DrawRectangle(Fade("00220F1A","220F1A"),null,new Rect(0,199,280,43));
-            if(fire) d.DrawRectangle(night,null,new Rect(0,242,280,118));
-            d.DrawRectangle(Fade("00000000",sea?"08272B":fire?"230E17":"0A1530"),null,new Rect(0,203,280,157));
-            // Light paper grain
-            Brush fleck=Ink("22FFF7E0");
-            for(int i=0;i<2200;i++) Dot(d,fleck,rand.Next(280),rand.Next(360),rand.NextDouble()*.48);
+            if(fire){
+                Shape(d,deep,"M606,244 L635,154 810,154 848,244 762,244 761,215 C761,172 694,172 694,215 L694,244 Z");
+                Roof(d,deep,gold,724,152,238);
+                Tower(d,724,148,1.24,2,deep,gold);
+                for(int x=631;x<=820;x+=186){
+                    d.DrawLine(new Pen(gold,1),new Point(x,156),new Point(x,205));
+                    d.DrawEllipse(Ink("E4441B"),null,new Point(x,187),9,14);
+                    Dot(d,gold,x,187,5);
+                }
+                Shape(d,deep,"M502,354 L550,247 675,232 696,227 560,354 Z M765,227 L958,230 980,354 918,354 Z");
+                for(int i=0;i<16;i++){
+                    double h=i*2+i*i*.4;
+                    d.DrawRectangle(deep,null,new Rect(694-h*1.1,228+h,70+h*2.5,1+i*.31));
+                }
+            }else{
+                if(sea){
+                    Tower(d,651,224,.84,2,deep,gold);
+                    Tree(d,rand,deep,739,227,-1.2);
+                }else{
+                    Tower(d,750,218,1.15,5,deep,gold);
+                    Shape(d,deep,"M773,238 L800,218 819,216 841,218 850,215 857,223 849,235 847,255 857,276 864,282 841,305 803,280 Z");
+                    Tower(d,824,221,.78,3,deep,gold);
+                    Tower(d,663,220,.93,2,deep,gold);
+                    Tower(d,599,243,.68,2,deep,gold);
+                }
+                Ridge(d,rand,deep,new[]{202,188,245,235,244,275,272,295,289,241,210,211,222,287,265,213},6);
+                if(sea){
+                    Shape(d,Fade("D1F7D4","5CA4A3"),"M718,216 Q767,208 794,349 L750,355 Q752,216 718,216");
+                    Stroke(d,Ink("E7F5D0"),1.5,"M720,217 Q764,218 780,352 M730,217 Q758,222 759,332");
+                }
+                d.DrawRectangle(Fade("006CA296","CF6DA69E"),null,new Rect(0,214,980,140));
+                Mist(d,rand,250,118);
+            }
+            Tree(d,rand,deep,538,313,-1.12);
+            Tree(d,rand,deep,916,264,1.43);
+            Ridge(d,rand,night,new[]{268,216,252,176,240,277,266,235,290,327,301,325,332,304,265,202},7);
+            Tree(d,rand,night,958,239,-2.15);
+            Tree(d,rand,night,463,281,1.5);
+            var wash=new LinearGradientBrush{EndPoint=new Point(1,0)};
+            wash.GradientStops.Add(new GradientStop(((SolidColorBrush)night).Color,0));
+            wash.GradientStops.Add(new GradientStop(((SolidColorBrush)night).Color,.30));
+            wash.GradientStops.Add(new GradientStop(Color.FromArgb(0,8,35,41),.62));
+            d.DrawRectangle(wash,null,new Rect(0,0,980,354));
+            var goldSpeck=Ink("B4F2BF71");
+            for(int i=0;i<155;i++)Dot(d,goldSpeck,rand.Next(348,980),rand.Next(233,354),rand.NextDouble()*1.5);
+            var speck=Ink("21FFF0CE");
+            for(int i=0;i<6500;i++)Dot(d,speck,rand.Next(980),rand.Next(354),rand.NextDouble()*.61);
             d.Pop();
         }
         art.Freeze();

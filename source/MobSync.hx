@@ -49,6 +49,32 @@ class MobSync {
   }
  }
 
+ // Mirror the native stop points only after the matching level has loaded.
+ // The guest advances neither spawn timers nor the empty-wave countdown.
+ public static function gates(gc:Dynamic):Array<Dynamic>{
+  var points:Array<Dynamic>=gc.pWorld.getStopPointArray();
+  return [for(p in points){i:p.idx,t:p.isSendMonster}];
+ }
+ public static function applyGates(gc:Dynamic,states:Array<Dynamic>,log:String->Void){
+  var points:Array<Dynamic>=gc.pWorld.getStopPointArray();
+  var spawns:Array<Dynamic>=gc.pWorld.getMonsterAppearArray();
+  var active:Map<Int,Bool>=new Map();
+  for(s in states)active.set(s.i,s.t);
+  for(p in points.copy()){
+   if(active.exists(p.idx)){
+    if(active.get(p.idx) && !p.isSendMonster)p.touch();
+   }else{
+    for(sp in spawns.copy())if(sp.stopPointIdx==p.idx){
+     sp.isOver=true;
+     if(sp.parent!=null)sp.parent.removeChild(sp);
+     spawns.remove(sp);
+    }
+    p.destroy();
+    log("WORLD cleared gate "+p.idx);
+   }
+  }
+ }
+
  // Full, ordered lists only. Keep established bindings even when same-type
  // monsters cross; pair unbound native spawns by nearest initial position.
  public static function apply(gc:Dynamic,mobs:Array<Dynamic>,states:Array<Dynamic>,
@@ -119,8 +145,7 @@ class MobSync {
    if(living){
     if(s.visible!=null && d.visible!=s.visible)d.visible=s.visible;
     if(s.alpha!=null && s.alpha>=0 && s.alpha<=1 && d.alpha!=s.alpha)d.alpha=s.alpha;
-    if((s.act=="walk" || s.act=="wait" || s.act=="hurt") && s.act!=d.curAction &&
-       (d.curAction=="walk" || d.curAction=="wait" || d.curAction=="hurt"))
+    if(s.act!=null && s.act.length>0 && s.act.length<=64 && s.act!=d.curAction)
      d.setAction(s.act);
     if(s.face==0 || s.face==1){
      var clip:Dynamic=d.getBBDC();

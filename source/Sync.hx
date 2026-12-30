@@ -24,7 +24,7 @@ class Sync {
  static var hostApplied=0;
  static var hostRaw=0;
  static var criticalMask=(1<<13)|(1<<14)|(1<<15)|(1<<16);
- static var mismatchAt=-1;static var labelRefreshAt=0;static var deathMobs:Array<Dynamic>=[];
+ static var mismatchAt=-1;static var labelRefreshAt=0;
  static var actor:Array<Int>=[65,68,87,83,74,75,76,85,73,79,72,89,32,67,86,66,78];
  static var second:Array<Int>=[37,39,38,40,97,98,99,100,101,102,103,104,96,111,106,109,107];
  static var busy=false;
@@ -138,21 +138,21 @@ class Sync {
  static var heroWarningUntil=0;static var lootWarningUntil=0;static var lootDiffAt=-1;
  static var heroDiffAt:Array<Int>=[-1,-1];static var guarded:Array<Dynamic>=[];
  static var applyingHostHp=false;
- static function guardLocalLethal(evt:Dynamic){
-  if(!applyingHostHp && evt.data!=null && evt.data[0]<=0){
+ static function guardLocalHp(evt:Dynamic){
+  if(!applyingHostHp && evt.data!=null){
    evt.stopImmediatePropagation();
-   if(test)log("LIFE local lethal HP suppressed pending host");
+   if(test && evt.data[0]<=0)log("LIFE local lethal HP suppressed pending host");
   }
  }
  static function guardHeroes(){
   if(host || scene==null)return;
   for(d in [gc.hero1,gc.hero2])if(d!=null && !d.isReadyToDestroy && d.roleProperies!=null && guarded.indexOf(d.roleProperies)<0){
-   d.roleProperies.addEventListener("SetHHp",guardLocalLethal,false,99999);
+   d.roleProperies.addEventListener("SetHHp",guardLocalHp,false,99999);
    guarded.push(d.roleProperies);
   }
  }
  static function clearHeroGuards(){
-  for(props in guarded)props.removeEventListener("SetHHp",guardLocalLethal);
+  for(props in guarded)props.removeEventListener("SetHHp",guardLocalHp);
   guarded=[];
  }
  static function actorTarget(d:Dynamic):Int{
@@ -387,10 +387,26 @@ class Sync {
   if(msg.resultEpoch!=epoch)return;
   var kind:String=msg.resultKind;
   if(kind!="export.win.GameWin" && kind!="export.lose.GameFail")return;
-  var win:Dynamic=find(stage,kind);
-  if(win==null || !win.visible || gc==null || gc.curStageAndCurLevel==null)return;
+  if(gc==null || gc.curStageAndCurLevel==null)return;
   var here=gc.curStageAndCurLevel;
   if(here.curStage!=msg.area || here.curLevel!=msg.part)return;
+  var win:Dynamic=find(stage,kind);
+  if(win==null || !win.visible){
+   // A predicted hero may have missed the door on the frame the host entered.
+   // Recover only on a confirmed win after consuming the entire combat stream.
+   if(kind=="export.win.GameWin" && (msg.result=="nextStageButton" || msg.result=="backTochooseButton") &&
+      queue[0]==msg && scene!=null && waitingAt==0 && !gc.isLevelClear &&
+      Lib.getTimer()-msg.resultSince>=1200 && msg.recovered!=true &&
+      find(stage,"export.lose.GameFail")==null && gc.keyboardControl!=null){
+    var main:Dynamic=ApplicationDomain.currentDomain.getDefinition("my.MainGame");
+    msg.recovered=true;
+    gc.isLevelClear=true;gc.keyboardControl.destroy();
+    gc.eventManger.dispatchEvent(new Event("LevelVictor"));
+    main.getInstance().levelClear();
+    log("WORLD confirmed win recovered "+epoch);
+   }
+   return;
+  }
   var button:DisplayObject;
   switch(msg.result){
    case "nextStageButton":if(kind!="export.win.GameWin")return;button=win.nextStageButton;
@@ -451,7 +467,7 @@ class Sync {
    scene.removeEventListener("enterFrame",before);
    scene.removeEventListener("enterFrame",after);
   }
-  waitingAt=0;resetJump();MobSync.reset();LootSync.reset();clearHeroGuards();deathMobs=[];scene=null;level=null;packet=null;
+  waitingAt=0;resetJump();MobSync.reset();LootSync.reset();clearHeroGuards();scene=null;level=null;packet=null;
   heroDiffAt=[-1,-1];heroWarningUntil=0;lootDiffAt=-1;lootWarningUntil=0;
   last=partner=local=shown=0;remote=[];inputs=[];sent=[];changedAt=-1000;
   pressed=released=0;hostRaw=0;hostApplied=0;remoteLeaseAt=-10000;mismatchAt=-1;pendingHost=[];remoteSamples=[];remoteMenus=[];monsterDiffAt=-1;monsterWarningUntil=0;
@@ -536,7 +552,7 @@ class Sync {
   lastPoll=Lib.getTimer();
   var req=new URLRequest(endpoint);req.method=URLRequestMethod.POST;
   req.contentType="text/plain";
-  req.data=Json.stringify({proto:171,ready:ready,items:pending});
+  req.data=Json.stringify({proto:180,ready:ready,items:pending});
   pending=[];busy=true;
   var loader=new URLLoader();
   loader.addEventListener("complete",function(_){
@@ -546,7 +562,7 @@ class Sync {
     if(result==null){fail();return;}
     for(row in result){
      if(row.ready || row.items.length>0){
-      if(row.proto!=171){log("version mismatch");fail();label.text="Version mismatch - update both";return;}
+      if(row.proto!=180){log("version mismatch");fail();label.text="Version mismatch - update both";return;}
       peerReady=true;status();
      }
      var items:Array<Dynamic>=row.items;
@@ -742,7 +758,7 @@ class Sync {
     var target=targetActor(s.src==null?-1:s.src);
     if(s.src==0 || target!=null){
      d.setCurAttackTarget(target);
-     if(d.getCurAttackTarget()==target)d.reduceHp(d.getHp()-s.hp,false);
+     if(d.getCurAttackTarget()==target){d.setHp(0);d.reduceHp(0,false);}
     }
     // If a target cannot be mapped, still use the original dying animation,
     // without inventing experience or replaying speculative damage.
@@ -781,7 +797,14 @@ class Sync {
     applyingHostHp=false;
    }
    if(props.getMMP()!=s.mp)props.dispatchEvent(Type.createInstance(c,["SetMMp",[s.mp]]));
-  }else if(d.getHp()!=s.hp)d.setHp(s.hp);
+  }else if(d.getHp()!=s.hp){
+   var damage=d.getHp()-s.hp;
+   d.setHp(s.hp);
+   if(damage>0 && s.hp>0){
+    d.reduceHp(0,false);
+    d.addMonHurtMc(damage,false);
+   }
+  }
  }
  static var lastMonsterWarning=-10000;
  static function syncMonsters(mobs:Array<Dynamic>,states:Array<Dynamic>){
@@ -805,21 +828,16 @@ class Sync {
    if(host){
     var a:Dynamic={epoch:epoch,area:gc.curStageAndCurLevel.curStage,part:gc.curStageAndCurLevel.curLevel,n:++tick,a:local,ae:pendingHost,b:partner,ackSeq:appliedSeq,paused:gc.isStopGame,h1:snap(gc.hero1,true),h2:snap(gc.hero2,true)};
     pendingHost=[];
-    if(mobs!=null){
-    var dying:Array<Dynamic>=[];var newDeath=false;
-    for(m in mobs)if(m!=null && m.getHp()<=0 && m.curAction=="dead"){
-     dying.push(m);if(deathMobs.indexOf(m)<0)newDeath=true;
-    }
-    deathMobs=dying;
-    if(tick%3==0 || newDeath)a.m=[for(m in mobs)snap(m,false)];
-   }
-   LootSync.capture(a);
+    if(mobs!=null)a.m=[for(m in mobs)if(m!=null)snap(m,false)];
+    if(gc.hero1!=null)a.gates=MobSync.gates(gc);
+    LootSync.capture(a);
     pending.push(a);if(!busy && !stopped)poll();
    }else if(packet!=null){
     tick=packet.n;
     if(test && tick==72 && gc.hero2!=null)gc.hero2.x+=100;
     fix(gc.hero1,packet.h1,true);fix(gc.hero2,packet.h2,true);
     if(packet.m!=null && mobs!=null)syncMonsters(mobs,packet.m);
+    if(packet.gates!=null && gc.hero1!=null)MobSync.applyGates(gc,packet.gates,log);
     if(!LootSync.apply(packet)){lootWarningUntil=Lib.getTimer()+3000;status();}
     packet=null;
    }

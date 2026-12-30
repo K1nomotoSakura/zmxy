@@ -23,14 +23,80 @@ sealed class Lobby : Form {
     Room room;
     Guest guest;
     bool closing,inGame;
+    readonly Button hostTab=new Button(),guestTab=new Button(),advanced=new Button(),done=new Button();
+    readonly Label pubTcp=new Label(),pubUdp=new Label(),addrTitle=new Label(),codeTitle=new Label(),tcpTitle=new Label(),udpTitle=new Label(),worldHint=new Label(),extraTitle=new Label(),udpHint=new Label(),privacy=new Label();
+    readonly ToolTip tips=new ToolTip();
+    readonly Panel paper=new Panel();
+    static readonly Color Ink=Color.FromArgb(20,60,60),Paper=Color.FromArgb(249,247,239),Accent=Color.FromArgb(174,64,40),
+                          Mist=Color.FromArgb(230,236,228),Muted=Color.FromArgb(81,106,100);
+    bool joining,expanded;
     bool Direct {get{return mode.SelectedIndex==0;}}
+    static Font TextFace(float size,bool bold=false){
+        return new Font("Microsoft YaHei UI",size,bold?FontStyle.Bold:FontStyle.Regular,GraphicsUnit.Pixel);
+    }
     T Add<T>(T c,string text,int x,int y,int w,int h) where T:Control{
         c.Text=text;c.SetBounds(x,y,w,h);
         if(c is Button){
-            c.BackColor=Color.FromArgb(159,54,39);c.ForeColor=Color.White;
-            ((Button)(object)c).FlatStyle=FlatStyle.Flat;
+            var b=(Button)(object)c;
+            b.FlatStyle=FlatStyle.Flat;b.FlatAppearance.BorderSize=0;b.UseVisualStyleBackColor=false;
+            b.Cursor=Cursors.Hand;b.BackColor=Mist;b.ForeColor=Ink;
+            if(b==create||b==join||b==invite||b==done){b.BackColor=Accent;b.ForeColor=Color.White;b.Font=TextFace(16,true);}
+        }else if(c is Label){
+            ((Label)(object)c).TextAlign=ContentAlignment.MiddleLeft;
+        }else if(c is TextBox || c is ComboBox){
+            c.BackColor=Color.White;c.ForeColor=Ink;
+            if(c is ComboBox)((ComboBox)(object)c).FlatStyle=FlatStyle.Flat;
         }
-        Controls.Add(c);return c;
+        paper.Controls.Add(c);return c;
+    }
+    static void ShowGroup(bool show,params Control[] fields){foreach(var c in fields)c.Visible=show;}
+    void LayoutPage(){
+        bool sharing=room!=null,main=!expanded;
+        paper.SuspendLayout();
+        hostTab.BackColor=joining?Mist:Ink;guestTab.BackColor=joining?Ink:Mist;
+        hostTab.ForeColor=joining?Ink:Color.White;guestTab.ForeColor=joining?Color.White:Ink;
+        ShowGroup(main,mode,advanced,hint,privacy);
+        ShowGroup(main&&!sharing&&(Direct||!joining),bind,adapterLabel,refresh);
+        ShowGroup(main&&!sharing&&Direct,confirm);
+        ShowGroup(main&&!sharing,port,tcpTitle);
+        ShowGroup(main&&joining&&Direct,probe);
+        ShowGroup(main&&(joining||sharing),address,addrTitle,code,codeTitle);
+        ShowGroup(main&&sharing,pubTcp,pubUdp,publicPort,publicUdp,copy,invite,addrHint);
+        ShowGroup(main&&joining,paste,join);
+        ShowGroup(main&&!joining,create);
+        worldHint.Visible=main&&(!joining||!Direct);
+        worldHint.Top=sharing || joining?adapterLabel.Top:addrTitle.Top+8;
+        worldHint.Text=sharing?
+            "世界已创建  ·  可直接复制房间码，或补全下方地址后复制完整邀请。":
+            joining?"收到完整邀请时，点「粘贴邀请」自动填写。只有房间码时请手动填写地址。":
+            Direct?"直连需双方网络可达。房主负责选关和保存进度，好友在自己的电脑上运行游戏。":
+            "使用本机穿透时，选 127.0.0.1 并填隧道本地端口。只开了 TCP 隧道时无需设置 UDP。";
+        ShowGroup(expanded,done,udp,udpTitle,extraTitle);
+        ShowGroup(expanded&&!Direct,udpName,udpHint,punch,punchNic,stun,stunHint);
+        addrTitle.Text=sharing?"好友可达的地址":Direct?"房主 IP 地址":"房主 IP 或穿透域名";
+        codeTitle.Text=sharing?"当前房间码":"房主提供的房间码";
+        code.ReadOnly=sharing||guest!=null;
+        create.Text=sharing?"关闭世界":"创建世界";
+        create.BackColor=sharing?Mist:Accent;create.ForeColor=sharing?Ink:Color.White;
+        create.Left=sharing?addrTitle.Left:join.Left;create.Width=sharing?copy.Width:join.Width;
+        privacy.Visible=main&&!sharing;
+        advanced.Text=Direct?"网络选项":punch.Checked?"UDP 打洞":udp.Text=="0"?"设置 UDP":"网络选项";
+        addrHint.Text=Direct?"确认好友可以通过上方 IP 访问房主。邀请只发给可信好友。":"穿透时填写公网域名和外部端口，邀请只发给可信好友。";
+        bool idle=mode.Enabled;
+        hostTab.Enabled=guestTab.Enabled=idle&&!expanded;
+        if(!hostTab.Enabled){
+            hostTab.BackColor=joining?Paper:Mist;guestTab.BackColor=joining?Mist:Paper;
+        }
+        advanced.Enabled=idle||sharing&&!inGame;
+        if(sharing)advanced.Text=Direct?"网络选项":"UDP 地址";
+        paper.ResumeLayout();
+    }
+    void Choose(bool asGuest){
+        if(!mode.Enabled||expanded||joining==asGuest)return;
+        address.Clear();
+        joining=asGuest;confirm.Checked=false;
+        if(!joining){code.Clear();udpName.Clear();}
+        LayoutPage();
     }
     void SetControls(bool idle){
         mode.Enabled=bind.Enabled=port.Enabled=address.Enabled=confirm.Enabled=refresh.Enabled=idle;
@@ -39,6 +105,25 @@ sealed class Lobby : Form {
         punch.Enabled=idle;punchNic.Enabled=stun.Enabled=idle && punch.Checked;
         join.Enabled=idle;probe.Enabled=idle && Direct;create.Enabled=idle || room!=null && !inGame;
         copy.Enabled=room!=null && !inGame;
+        LayoutPage();
+    }
+    static void Landscape(object sender,PaintEventArgs e){
+        var g=e.Graphics;var p=(Panel)sender;
+        g.ScaleTransform(p.Width/700f,p.Height/96f);
+        g.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+        using(var sun=new SolidBrush(Color.FromArgb(240,188,121)))
+        using(var far=new SolidBrush(Color.FromArgb(56,99,92)))
+        using(var near=new SolidBrush(Color.FromArgb(38,80,76)))
+        using(var stroke=new Pen(Color.FromArgb(222,201,155),1.2f)){
+            g.FillEllipse(sun,533,15,52,52);
+            g.FillPolygon(far,new[]{new Point(294,96),new Point(416,57),new Point(446,64),new Point(508,33),new Point(525,42),new Point(573,65),new Point(625,36),new Point(700,66),new Point(700,96)});
+            g.FillPolygon(near,new[]{new Point(337,96),new Point(433,73),new Point(452,79),new Point(526,58),new Point(560,81),new Point(611,58),new Point(627,63),new Point(700,24),new Point(700,96)});
+            for(int j=0;j<3;j++){
+                int x=445+j*22,y=j==1?21:31;
+                g.DrawBezier(stroke,x,y,x+3,y-1,x+6,y+2,x+8,y+5);
+                g.DrawBezier(stroke,x+8,y+5,x+9,y+2,x+13,y-2,x+16,y-2);
+            }
+        }
     }
     void LoadAdapters(){
         var previous=bind.SelectedItem as RouteChoice;
@@ -47,62 +132,86 @@ sealed class Lobby : Form {
             foreach(var it in DirectNet.Choices())bind.Items.Add(it);
             if(previous!=null)for(int i=0;i<bind.Items.Count;i++){var c=bind.Items[i] as RouteChoice;if(c!=null && c.Address.Equals(previous.Address) && c.Index==previous.Index){bind.SelectedIndex=i;break;}}
             // Do not silently enable a public listener by selecting a physical NIC.
-            adapterLabel.Text="双方各选自己的物理网卡（仅网卡实际 IPv4 / IPv6 地址）";
-            hint.Text="直接连接房主，无中继、无域名解析或应用代理。必须先有可达的真实 IP；不自动打洞或开放路由器。";
-            addrHint.Text="房主可达 IP（公网 IPv4 / IPv6 / 同局域网），端口单独填写。";
+            adapterLabel.Text="本机物理网卡";
             confirm.Text="我已确认 Coop.exe / 对端 IP 不走 VPN，且主动允许本次开房监听或连接";
-            confirm.Visible=true;confirm.Checked=false;probe.Visible=true;
+            confirm.Checked=false;
             status.Text=bind.Items.Count==0?"没有在线的可用物理网卡或该网卡未获IP。请检查本机网络。":"请选择真实网卡地址，再勾选确认。";
             diag.Text=DirectNet.TunnelPresent()?"检测到活动虚拟/隧道网卡。程序会拒绝经过它的路由；VPN若通过WFP劫持，必须手动分流。":"未发现活动虚拟网卡；仍无法证明系统级 VPN/WFP 或上游线路未代理。";
         }else{
             foreach(var it in DirectNet.RelayChoices())bind.Items.Add(it.ToString());
             if(bind.Items.Count>0)bind.SelectedIndex=0;
-            adapterLabel.Text="房主监听地址（原IPv4/IPv6兼容连接）";
-            hint.Text="仅 TCP 穿透时 UDP 填 0。双隧道时，房主填本地端口，好友填对应的公网端口。";
-            addrHint.Text="好友填写房主地址或穿透域名，端口单独填写。";
-            confirm.Visible=false;confirm.Checked=false;probe.Visible=false;
-            status.Text="原兼容模式：穿透在本机运行时，默认监听 127.0.0.1。";
+            adapterLabel.Text="房主监听地址";
+            confirm.Checked=false;
+            status.Text="穿透模式  ·  房主填本地端口，好友填外部端口。";
             diag.Text="兼容模式未限制 VPN/虚拟接口，不能保证不走代理。";
         }
+
         udp.Text=Direct?"":"0";udpName.Clear();publicPort.Clear();publicUdp.Clear();
-        udpName.Visible=!Direct;
-        punch.Checked=false;punch.Visible=punchNic.Visible=stun.Visible=stunHint.Visible=!Direct;
+
+        punch.Checked=false;
         punchNic.Items.Clear();
         if(!Direct)foreach(var c in DirectNet.Choices())if(c.Address.AddressFamily==AddressFamily.InterNetwork)punchNic.Items.Add(c);
         SetControls(true);
     }
     public Lobby(){
-        Font=new Font("Microsoft YaHei UI",10);
-        BackColor=Color.FromArgb(248,244,234);ForeColor=Color.FromArgb(32,55,51);
-        Text="造梦西游 3 · 双端联机 1.7.0";ClientSize=new Size(760,750);
+        Font=TextFace(15);BackColor=Paper;ForeColor=Ink;
+        Text="造梦西游 3  ·  房主世界  1.8.0 实验版";
         StartPosition=FormStartPosition.CenterScreen;FormBorderStyle=FormBorderStyle.FixedSingle;MaximizeBox=false;
-        AutoScaleMode=AutoScaleMode.Dpi;
-        Add(new Label(),"大闹天庭篇  /  双端联机",24,18,680,40).Font=new Font(Font.FontFamily,18,FontStyle.Bold);
-        Add(new Label(),"联机方式",25,68,115,28);
-        Add(mode,"",142,65,335,31);mode.Items.Add("房主直连（物理网卡 · IPv4/IPv6）");mode.Items.Add("穿透 / 虚拟局域网");
-        Add(hint,"",26,111,710,42);
-        Add(adapterLabel,"",26,160,675,26);
-        Add(bind,"",26,191,463,34);Add(refresh,"刷新网卡",501,191,126,34);
-        Add(new Label(),"TCP端口",26,239,120,29);Add(port,"28630",150,235,116,30);
-        Add(create,"创建房间",478,236,249,39);
-        Add(addrHint,"",26,286,700,29);
-        Add(address,"",26,315,462,33);Add(join,"加入房间",501,312,225,40);
-        Add(new Label(),"房间码（仅私发给可信好友；联机档将发送给对方）",26,365,660,28);
-        Add(code,"",26,395,565,33);Add(copy,"复制",611,393,116,37);
-        Add(new Label(),"UDP 端口",280,239,92,29);Add(udp,"",374,235,92,30);
-        Add(udpName,"",26,436,280,30);
-        var udpHint=Add(new Label(),"UDP 地址（可留空沿用上方地址）",315,440,407,26);mode.SelectedIndexChanged+=delegate{udpHint.Visible=!Direct;};
-        Add(confirm,"",26,434,703,37);confirm.BringToFront();
-        Add(new Label(),"邀请端口 TCP / UDP",26,481,171,27);
-        Add(publicPort,"",202,477,81,30);Add(publicUdp,"",292,477,81,30);
-        Add(invite,"复制邀请",389,474,155,37);Add(paste,"粘贴邀请",554,474,173,37);
-        Add(new Label(),"房主可在地址栏填对外地址后复制邀请。UDP 留空同 TCP，填 0 关闭。",26,519,710,27);
-        Add(probe,"测试直连（不发存档）",488,62,240,37);
-        Add(punch,"可选 UDP 打洞（双方同意向自选STUN公开IP/端口，已分流）",26,549,710,28);
-        Add(punchNic,"",26,581,340,31);Add(stun,"",374,581,221,31);
-        Add(stunHint,"物理IPv4网卡 / 自选公网STUN数字IPv4:端口（不会自动使用服务）",26,615,710,24);
-        Add(diag,"",26,642,712,47);
-        Add(status,"",26,692,712,50);
+        AutoScaleDimensions=new SizeF(96f,96f);AutoScaleMode=AutoScaleMode.Dpi;AutoScroll=true;
+        ClientSize=new Size(700,618);paper.Size=ClientSize;Controls.Add(paper);
+        var top=Add(new Panel(),"",0,0,700,96);top.BackColor=Ink;top.Paint+=Landscape;
+        top.Controls.Add(new Label{Location=new Point(30,13),Size=new Size(218,44),Font=TextFace(26,true),Text="双人联机",ForeColor=Paper});
+        top.Controls.Add(new Label{Location=new Point(32,55),Size=new Size(257,28),Font=TextFace(14),Text="大闹天庭篇    /    房主世界",ForeColor=Color.FromArgb(239,209,160)});
+        Add(hostTab,"创建世界",32,116,316,41);Add(guestTab,"加入世界",352,116,316,41);
+        hostTab.Font=guestTab.Font=TextFace(16,true);
+        hostTab.Click+=delegate{Choose(false);};guestTab.Click+=delegate{Choose(true);};
+        Add(hint,"连接方式",32,172,300,25);
+        Add(mode,"",32,200,300,30);mode.Items.Add("物理网卡直连  ·  IPv4 / IPv6");mode.Items.Add("穿透 / 虚拟局域网");
+        Add(tcpTitle,"TCP 端口",348,172,130,25);Add(port,"28630",348,200,123,30);
+        Add(advanced,"网络选项",488,196,180,34);
+        Add(adapterLabel,"",32,240,633,26);
+        Add(bind,"",32,270,492,34);Add(refresh,"刷新网卡",540,266,128,34);
+        bind.DropDownWidth=620;punchNic.DropDownWidth=520;
+        Add(addrTitle,"",32,308,636,25);
+        Add(pubTcp,"对外 TCP",369,308,140,26);Add(pubUdp,"对外 UDP",524,308,144,26);
+        Add(address,"",32,337,321,32);Add(publicPort,"",369,337,139,30);Add(publicUdp,"",524,337,144,30);
+        Add(paste,"粘贴邀请",368,333,142,34);Add(probe,"测试直连",524,333,144,34);
+        Add(codeTitle,"",32,373,600,25);
+        Add(code,"",32,400,637,32).Font=new Font("Consolas",15,FontStyle.Regular,GraphicsUnit.Pixel);
+        Add(worldHint,"",32,331,636,59).ForeColor=Muted;
+        worldHint.BackColor=Color.FromArgb(237,240,230);worldHint.Padding=new Padding(13,3,13,3);
+        Add(confirm,"",32,433,636,32);
+        Add(addrHint,"",32,433,636,32).ForeColor=Muted;
+        Add(privacy,"仅与可信好友联机，连接后会发送整个联机存档。",32,469,427,44).Font=TextFace(14);
+        Add(copy,"复制房间码",194,471,143,43);
+        Add(invite,"复制邀请",471,471,197,43);
+        Add(join,"加入世界",471,471,197,43);
+        Add(create,"创建世界",471,471,197,43);
+        Add(new Panel(),"",32,532,636,1).BackColor=Color.FromArgb(208,216,201);
+        Add(status,"",32,539,636,34).Font=TextFace(14,true);
+        Add(diag,"",32,574,636,40).Font=TextFace(13);diag.ForeColor=Muted;
+        Add(extraTitle,"网络选项  /  UDP 仅加速按键，连接失败时继续使用 TCP。",32,180,634,36).Font=TextFace(16,true);
+        Add(udpTitle,"UDP 端口  ·  留空同 TCP，填 0 关闭",32,229,313,26);
+        Add(udp,"",32,258,292,30);
+        Add(udpHint,"好友填写 UDP 地址  ·  默认同 TCP",348,229,320,26);
+        Add(udpName,"",348,258,320,30);
+        Add(punch,"尝试 UDP 打洞，双方需同意向 STUN 服务及对方公开公网端点",32,307,636,35);
+        Add(stunHint,"选择已分流的物理 IPv4 网卡，填写自选 STUN 服务的公网 IPv4 和端口",32,350,636,39).Font=TextFace(14);
+        Add(punchNic,"",32,395,340,31);Add(stun,"",389,395,279,30);
+        Add(done,"返回大厅",471,471,197,43);
+        advanced.Click+=delegate{expanded=true;LayoutPage();};
+        done.Click+=delegate{expanded=false;LayoutPage();};
+        foreach(Label field in new[]{status,diag})field.TextChanged+=delegate(object sender,EventArgs e){var c=(Label)sender;tips.SetToolTip(c,c.Text);};
+        tips.SetToolTip(probe,"只测试地址与 TLS 握手，不会发送存档。");
+        tips.SetToolTip(port,"穿透模式下，房主填写本地端口，好友填写外部端口。");
+        code.TextChanged+=delegate{if(!joining && code.Text.Length>0 && room==null && mode.Enabled){joining=true;LayoutPage();}};
+        Shown+=delegate{
+            var screen=Screen.FromControl(this).WorkingArea;
+            if(Height>screen.Height||Width>screen.Width){
+                Size=new Size(Math.Min(Width+SystemInformation.VerticalScrollBarWidth,screen.Width),Math.Min(Height,screen.Height));
+                CenterToScreen();
+            }
+        };
         punch.CheckedChanged+=delegate{
             punchNic.Enabled=stun.Enabled=punch.Checked && mode.Enabled;
             if(punch.Checked && udp.Text=="0")udp.Text="";
@@ -122,7 +231,7 @@ sealed class Lobby : Form {
                 if(address.Text.Trim().Length==0 && !IPAddress.IsLoopback(ip))address.Text=ip.ToString();
                 r.Status=delegate(string msg){RoomReport(r,msg);};
                 r.Diagnostic=delegate(string msg){Post(delegate{if(room==r)diag.Text=msg;});};
-                code.Text=r.Code;code.ReadOnly=true;SetControls(false);create.Text="关闭房间";
+                code.Text=r.Code;code.ReadOnly=true;SetControls(false);create.Text="关闭世界";
                 status.Text="等待好友连接 · 监听 "+DirectNet.Endpoint(ip,chosenPort)+"。";
                 diag.Text=dc!=null?"物理网卡 "+dc.Name+"；好友填写可达的房主 IP。路由未确认前不会分享存档。":"兼容连接 · 如经穿透，本机监听地址并不是好友需要填写的公网地址。";
                 new Thread(r.Serve){IsBackground=true}.Start();
@@ -135,14 +244,14 @@ sealed class Lobby : Form {
                 ValidateHost(target);if(other.Length>0)ValidateHost(other);
                 int tcp=ParseTcp(publicPort.Text),up=ParseUdp(publicUdp.Text);
                 if(ParseUdp(udp.Text)==0 && up!=0)throw new IOException("本房间没有启用 UDP。");
-                Clipboard.SetText(String.Join("|",new[]{ "ZM17",Direct?"D":"F",target,tcp.ToString(),other,(up<0?tcp:up).ToString(),code.Text }));
+                Clipboard.SetText(String.Join("|",new[]{ "ZM18",Direct?"D":"F",target,tcp.ToString(),other,(up<0?tcp:up).ToString(),code.Text }));
                 status.Text="已复制邀请，包含房间码与地址。请只私发给可信好友。";
             }catch(Exception e){status.Text=e.Message;}
         };
         paste.Click+=delegate{
             try{
                 string[] fields=Clipboard.GetText().Trim().Split('|');
-                if(fields.Length!=7 || fields[0]!="ZM17" || fields[1]!="D" && fields[1]!="F" ||
+                if(fields.Length!=7 || fields[0]!="ZM18" || fields[1]!="D" && fields[1]!="F" ||
                    fields[6].Length!=64 || Convert.FromBase64String(fields[6]).Length!=48)throw new IOException("邀请格式不正确。");
                 ValidateHost(fields[2]);if(fields[4]!="")ValidateHost(fields[4]);
                 ParseTcp(fields[3]);ParseUdp(fields[5]);
@@ -159,6 +268,7 @@ sealed class Lobby : Form {
         };
         FormClosed+=delegate{if(room!=null)room.Dispose();if(guest!=null)guest.Dispose();};
     }
+    protected override void Dispose(bool disposing){if(disposing)tips.Dispose();base.Dispose(disposing);}
     RouteChoice GetDirect(){
         if(!Direct)return null;
         var dc=bind.SelectedItem as RouteChoice;
@@ -209,7 +319,7 @@ sealed class Lobby : Form {
     }
     void StopRoom(){
         var r=room;if(r==null)return;room=null;r.Dispose();
-        code.Clear();code.ReadOnly=false;inGame=false;SetControls(true);create.Text="创建房间";status.Text="房间已关闭，旧房间码失效。";
+        code.Clear();expanded=false;address.Clear();code.ReadOnly=false;inGame=false;SetControls(true);create.Text="创建世界";status.Text="房间已关闭，旧房间码失效。";
     }
     static void ValidateHost(string value){
         if(value.Length>253 || Uri.CheckHostName(value)==UriHostNameType.Unknown)throw new IOException("请在地址栏填入可达的主机 IP 或穿透域名，不带端口。");
@@ -226,7 +336,7 @@ sealed class Lobby : Form {
         Post(delegate{
             if(room!=source)return;
             inGame=msg.StartsWith("双端已启动");status.Text=msg;
-            if(inGame){create.Enabled=copy.Enabled=invite.Enabled=publicPort.Enabled=publicUdp.Enabled=address.Enabled=udpName.Enabled=false;}
+            if(inGame){expanded=false;LayoutPage();create.Enabled=copy.Enabled=invite.Enabled=publicPort.Enabled=publicUdp.Enabled=address.Enabled=udpName.Enabled=false;}
             else if(msg.StartsWith("等待")){
                 create.Enabled=true;copy.Enabled=true;
             }else{

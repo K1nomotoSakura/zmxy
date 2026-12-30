@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 using System.Diagnostics;
 using System.Windows;
@@ -39,18 +39,20 @@ class Launcher : Window {
         return Put(c,new Button{Content=label,Width=w,Height=h,Background=B(bg),Foreground=B(ink),Template=Flat,
             BorderThickness=new Thickness(0),Cursor=Cursors.Hand,FontSize=15},x,y);
     }
+    readonly Image hero=new Image{Width=980,Height=354,Stretch=Stretch.Fill};
+    readonly DrawingImage[] scenery=new DrawingImage[4];
+    TextBlock edition;
+    Button coop;
     void Chapter(int i) {
-        int x=39+(i-1)*308;
-        var art=new Canvas{Width=280, Height=360};
-        Put(art,new Image{Width=280,Height=360,Source=Scenery.Draw(i),Stretch=Stretch.Fill},0,0);
-        var title=LabelAt(art,titles[i],35,"FFF4DB",0,273,true);
-        title.Width=280;title.TextAlignment=TextAlignment.Center;
-        var chapter=LabelAt(art,"—   造 梦 西 游  "+i+"   —",13,"F5D395",0,245);
-        chapter.Width=280;chapter.TextAlignment=TextAlignment.Center;
-        state[i]=LabelAt(art,"",13,"DADCD5",0,324);
-        state[i].Width=280;state[i].TextAlignment=TextAlignment.Center;
-        frames[i]=Put(sheet,new Border{Width=294,Height=374,CornerRadius=new CornerRadius(13),BorderThickness=new Thickness(2)},x-7,111);
-        var btn=Btn(sheet,art,x,118,280,360,"00FFFFFF","FFFFFF");
+        int x=32+(i-1)*312;
+        var art=new Canvas{Width=288,Height=84};
+        var picture=new ImageBrush(scenery[i]=Scenery.Draw(i)){
+            ViewboxUnits=BrushMappingMode.Absolute,Viewbox=new Rect(532,0,436,354),Stretch=Stretch.Fill};
+        Put(art,new Border{Width=86,Height=66,Background=picture,CornerRadius=new CornerRadius(4)},5,9);
+        LabelAt(art,titles[i],23,"183D3E",108,13,true);
+        state[i]=LabelAt(art,"",13,"6E7471",109,48);
+        frames[i]=Put(sheet,new Border{Width=294,Height=92,CornerRadius=new CornerRadius(8),BorderThickness=new Thickness(1.5)},x,452);
+        var btn=Btn(sheet,art,x+3,456,288,84,"00FFFFFF","FFFFFF");
         btn.AllowDrop=true;
         System.Windows.Automation.AutomationProperties.SetName(btn,"造梦西游"+i+" "+titles[i]);
         btn.Click+=(s,e)=>Select(i);
@@ -62,49 +64,53 @@ class Launcher : Window {
     }
     public Launcher(Library library) {
         lib=library;
-        Title="造梦西游 · 离线启动器";
+        if(!File.Exists(Path.Combine(lib.Root,"data","selected.txt")) && File.Exists(lib.Entry(3)))lib.Selected=3;
+        Title="造梦西游 · 本地启动器";
         FontFamily=new FontFamily("Microsoft YaHei UI");
         Width=Math.Min(996,SystemParameters.WorkArea.Width*.97);
         Height=Math.Min(669,SystemParameters.WorkArea.Height*.95);
         WindowStartupLocation=WindowStartupLocation.CenterScreen;
         MinWidth=600; MinHeight=410;
-        Background=B("F7F3E9");sheet.Background=Background;
+        Background=B("F8F5ED");sheet.Background=Background;
         Content=new Viewbox{Child=sheet};
-        Put(sheet,new Border{Width=43,Height=43,CornerRadius=new CornerRadius(9),Background=B("AB3929")},39,35);
-        LabelAt(sheet,"梦",31,"FFF5DB",45,39,true);
-        LabelAt(sheet,"造梦西游",36,"212E2D",96,34,true);
-        LabelAt(sheet,"本地启动器",16,"746B60",265,48);
-        Put(sheet,new Border{Width=1,Height=21,Background=B("CFC7B7")},252,47);
-        var coop=Btn(sheet,"三代双端联机",421,37,148,40,"26605A","FFFFFF");
-        coop.Click+=(s,e)=>Guard(()=>Process.Start(new ProcessStartInfo(Path.Combine(lib.Root,"Coop.exe")){WorkingDirectory=lib.Root,UseShellExecute=false}));
-        player=Btn(sheet,"",579,37,224,40,"EDE8DC","314846");
+        Put(sheet,new Border{Width=36,Height=36,CornerRadius=new CornerRadius(6),Background=B("B43F2B")},34,18);
+        LabelAt(sheet,"梦",26,"FFF5DB",39,21,true);
+        LabelAt(sheet,"造梦西游",30,"183A39",83,18,true);
+        LabelAt(sheet,"v1.8.0  实验版",13,"697974",221,28);
+        player=Btn(sheet,"",675,15,162,41,"ECEBE3","1B4748");
         player.Click+=(s,e)=>PickPlayer();
-        var test=Btn(sheet,"测试播放",813,37,128,40,"EDE8DC","314846");
+        var test=Btn(sheet,"测试播放",850,15,102,41,"00FFFFFF","1B4748");
         test.Click+=(s,e)=>Run(0);
+        Put(sheet,hero,0,72);
+        edition=LabelAt(sheet,"",16,"F8D38D",52,126);
+        current=LabelAt(sheet,"",57,"FFF4D9",47,158,true);
+        detail=LabelAt(sheet,"",15,"CCDCD5",52,244);
+        detail.Width=418;detail.TextTrimming=TextTrimming.CharacterEllipsis;
+        start=Btn(sheet,"",52,305,171,54,"BD452E","FFF9E9");
+        start.FontWeight=FontWeights.SemiBold;start.FontSize=18;
+        coop=Btn(sheet,"房主世界 · 双人联机",237,305,190,54,"F8F0DA","173F3F");
+        coop.FontWeight=FontWeights.SemiBold;coop.FontSize=16;
+        coop.Click+=(s,e)=>Guard(()=>Process.Start(new ProcessStartInfo(Path.Combine(lib.Root,"Coop.exe")){WorkingDirectory=lib.Root,UseShellExecute=false}));
         for(int i=1;i<=3;i++) Chapter(i);
+        Put(sheet,new Border{Width=912,Height=1,Background=B("D8D8CD")},34,565);
         var dropFile=Path.Combine(lib.Root,"data","boss-drop.txt");
         var drops=Put(sheet,new CheckBox{
-            Content="三代 Boss 掉宝率 100%",Foreground=B("26605A"),FontSize=14,
+            Content="三代 Boss 掉宝率 100%",Foreground=B("27524C"),FontSize=14,
             VerticalContentAlignment=VerticalAlignment.Center,Cursor=Cursors.Hand,
             IsChecked=!File.Exists(dropFile) || File.ReadAllText(dropFile).Trim()!="0",
             ToolTip="下次启动生效。仅对有标准掉落且概率大于零的 Boss 生效，每次按原奖池抽取。联机双方需保持一致。"
-        },664,485);
+        },36,587);
         drops.Click+=(s,e)=>Guard(()=>{
             try {File.WriteAllText(dropFile,drops.IsChecked==true?"1":"0");}
             catch {drops.IsChecked=drops.IsChecked!=true;throw;}
         });
-        Put(sheet,new Border{Width=902,Height=1,Background=B("DBD4C5")},39,512);
-        current=LabelAt(sheet,"",21,"213737",39,536);
-        current.FontWeight=FontWeights.SemiBold;
-        detail=LabelAt(sheet,"",14,"655F54",39,575);
-        detail.Width=420;detail.TextTrimming=TextTrimming.CharacterEllipsis;
-        var official=Btn(sheet,"4399 官网 ↗",467,543,134,53,"E9E3D6","374844");
+        var official=Btn(sheet,"4399 官网 ↗",832,576,120,41,"00FFFFFF","576861");
         official.ToolTip="在默认浏览器中打开当前篇章的官网，需要联网";
         official.Click+=(s,e)=>Guard(()=>Process.Start(new ProcessStartInfo(Library.OfficialPage(lib.Selected)){UseShellExecute=true}));
         Closed+=(s,e)=>{site.Dispose();bundleSite.Dispose();};
-        change=Btn(sheet,"资源目录",615,543,138,53,"E9E3D6","374844");
-        start=Btn(sheet,"",766,543,175,53,"A93624","FFFAEA");
-        start.FontSize=17;start.FontWeight=FontWeights.Bold;
+        change=Btn(sheet,"资源目录",710,576,103,41,"00FFFFFF","27524C");
+        Put(sheet,new Border{Width=1,Height=16,Background=B("D8D8CD")},822,589);
+
         change.Click+=(s,e)=>Guard(()=>{
             if(lib.HasLocalPage(lib.Selected) || File.Exists(lib.Entry(lib.Selected))) Browse();
             else Process.Start(new ProcessStartInfo(lib.Folder(lib.Selected)){UseShellExecute=true});
@@ -150,17 +156,21 @@ class Launcher : Window {
         if(picker.ShowDialog(this)==true) {lib.Import(i,picker.FileName);Refresh();}
     }
     void Refresh() {
-        player.Content=lib.Native?"Adobe Flash Player   ▾":"Ruffle 0.8.0  模拟器   ▾";
+        player.Content=lib.Native?"Adobe Flash Player   ▾":"Ruffle 0.8.0   ▾";
         for(int i=1;i<=3;i++) {
             bool selected=i==lib.Selected;
-            frames[i].BorderBrush=selected?B("AE4029"):Brushes.Transparent;
+            frames[i].BorderBrush=B(selected?"2B6860":"E1E0D5");
+            frames[i].Background=B(selected?"E0ECE5":"FBF9F4");
             string path=lib.Entry(i);
             bool ready=File.Exists(path);
             bool web=!ready && lib.HasLocalSite(i);
-            state[i].Text=ready?"已指定入口":web?"已识别本地网页包":path==null?"未导入本体":"入口已失效";
+            state[i].Text=ready?(i==3 && Library.IsBundle(path)?"本地 Flash 包":"已指定入口"):web?"已识别本地网页包":path==null?"未导入本体":"入口已失效";
             if(!selected) continue;
-            current.Text="造梦西游 "+i+"  ·  "+titles[i];
-            detail.Text=ready?path:web?"使用本地服务，请在保存进度后再关闭启动器。":path!=null?"找不到上次选择的文件，请重新指定入口。":"本地缺少游戏文件。访问 4399 官网需要联网。";
+            current.Text=titles[i];
+            hero.Source=scenery[i];
+            edition.Text="造 梦 西 游  "+i+"   ─────";
+            coop.Visibility=i==3?Visibility.Visible:Visibility.Hidden;
+            detail.Text=ready?"入口已就绪  ·  "+Path.GetFileName(path):web?"使用本地服务，请在保存进度后再关闭启动器。":path!=null?"找不到上次选择的文件，请重新指定入口。":"将 SWF 拖至下方篇章，或选择入口文件。";
             detail.ToolTip=path;
             start.Content=ready?"▶   开始游戏":web?"▶   本地网页运行":"＋   选择 SWF";
             change.Content=ready?"更换入口":"打开目录";
@@ -173,8 +183,7 @@ class Launcher : Window {
                 }
             }
             if(ready && i==3 && Library.IsBundle(path)) {
-                state[i].Text="本地 Flash 包";
-                detail.Text="游戏期间请保持启动器打开。入口为 "+path;
+                detail.Text="游戏期间，请保持启动器打开。";
             }
         }
     }

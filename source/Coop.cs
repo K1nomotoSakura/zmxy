@@ -17,7 +17,7 @@ using System.Windows.Forms;
 // Both transports negotiate optional input acceleration after TLS authentication.
 // Reject older peers before any save data is transmitted.
 static class DirectGreeting {
-    internal const int RelayVersion=6, DirectVersion=7, Probe=1, Join=0, Confirm=172;
+    internal const int RelayVersion=8, DirectVersion=9, Probe=1, Join=0, Confirm=172;
     internal const int Samples=5;
     internal static string Sample(SslStream stream){
         var samples=new double[Samples];
@@ -328,13 +328,15 @@ static class Match {
             var snapshot=Read(r,4194304);
             if(snapshot.Length>0)File.WriteAllBytes(save,snapshot);
         }
-        var py=new ProcessStartInfo(lib.Python,"-I -B sync.py"){
+        var py=new ProcessStartInfo(lib.Python,"-I -B sync.py"+(host?"":" --replica")){
             CreateNoWindow=true,UseShellExecute=false,WorkingDirectory=Path.Combine(lib.Root,@"runtime\local3"),
             RedirectStandardInput=true,RedirectStandardOutput=true};
         using(var bridge=Process.Start(py)){
             try{
                 var ready=bridge.StandardOutput.ReadLineAsync();
-                if(!ready.Wait(8000) || String.IsNullOrEmpty(ready.Result) || bridge.HasExited)
+                if(ready.Wait(8000) && ready.Result=="UNSUPPORTED")
+                    throw new IOException("联机游戏文件不匹配，请使用 1.8.0 完整版中的三代本体。");
+                if(!ready.IsCompleted || String.IsNullOrEmpty(ready.Result) || bridge.HasExited)
                     throw new IOException("联机服务启动失败，请运行一键配置并检查本机 8860–8889 端口。");
                 string[] addr=ready.Result.Split(' ');
                 string url="http://127.0.0.1:"+addr[0]+"/launcher.swf?token="+addr[1]+"&role="+(host?"host":"guest")+(Testing?"&test=2":"");
